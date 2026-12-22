@@ -1,0 +1,10 @@
+{
+  "title": "Tobu Tobu Girl Deluxe",
+  "rom_file": "tobudx.gb",
+  "sha256": "0a0e8018dbbc8d7f8cd99f05e7cdc7b4cc9e358ecfe9377ebfb2291a84c6e310",
+  "bytes": 262144,
+  "source_url": "https://raw.githubusercontent.com/mxmgorin/oxgbc/08d0a535794639aa94f2fe077a624566febe9afd/crates/web/assets/tobudx.gb",
+  "upstream": "https://github.com/SimonLarsen/tobutobugirl-dx",
+  "purpose": "licensed homebrew for local integration; not Pokemon",
+  "id": "tobu-tobu-girl-deluxe"
+}

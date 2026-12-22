@@ -1,0 +1,26 @@
+# Private runtime state and credentials
+.state/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.pem
+*.key
+*.p12
+*.pfx
+.env
+.env.*
+
+# Environments, caches, and OS metadata
+.venv/
+.toolchain/
+node_modules/
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
+.DS_Store
+
+# Track permissive homebrew ROMs and sidecar license texts explicitly
+!assets/*.gb
+!assets/*.gbc
+!assets/*-LICENSE.txt

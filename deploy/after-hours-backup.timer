@@ -1,0 +1,8 @@
+[Unit]
+Description=Daily After Hours state backup
+[Timer]
+OnCalendar=daily
+Persistent=yes
+RandomizedDelaySec=10m
+[Install]
+WantedBy=timers.target

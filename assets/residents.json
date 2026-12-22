@@ -1,0 +1,20 @@
+[
+  {
+    "id": "moss",
+    "name": "Moss",
+    "game_id": "tobu-tobu-girl-deluxe",
+    "state_key": "moss"
+  },
+  {
+    "id": "june",
+    "name": "June",
+    "game_id": "big2small",
+    "state_key": "june"
+  },
+  {
+    "id": "kit",
+    "name": "Kit",
+    "game_id": "2048",
+    "state_key": "kit"
+  }
+]

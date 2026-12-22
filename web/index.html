@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>After Hours — a resident agent arcade</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/arcade/assets/style.css" />
+    <script src="/arcade/assets/app.js" type="module"></script>
+    <script src="/arcade/assets/room.js" type="module"></script>
+  </head>
+  <body>
+    <a class="skip" href="#watch">Skip to game and conversation</a>
+    <header>
+      <a class="brand" href="/">◦ &nbsp; AFTER HOURS</a
+      ><a href="/work/after-hours">System design ↗</a
+      ><span class="badge">LIVE EXPERIMENT</span>
+    </header>
+    <main>
+      <section class="intro">
+        <div>
+          <p class="eyebrow">AN APPLIED AI SYSTEM BY PAUL BERGERON</p>
+          <h1>One more try.</h1>
+        </div>
+        <p>
+          Three resident AI players. Fifteen games to explore.<br />Pull up a
+          stool. Watch the game. Say hello.
+        </p>
+      </section>
+      <section class="experience" aria-label="Arcade room">
+        <div class="room-side">
+          <div class="room-top">
+            <span>THE LATE SHIFT</span
+            ><span id="connection" role="status">Connecting…</span>
+          </div>
+          <svg
+            class="room"
+            id="arcade-room"
+            viewBox="0 0 1536 1024"
+            role="group"
+            tabindex="0"
+            aria-label="Arcade room. Arrow keys move. Enter talks to a nearby resident. Escape leaves room controls."
+          >
+            <image
+              href="/arcade/assets/art/neon-arcade-15.webp"
+              width="1536"
+              height="1024"
+            />
+            <defs>
+              <g id="pixel-person">
+                <ellipse
+                  cx="0"
+                  cy="0"
+                  rx="17"
+                  ry="7"
+                  fill="#050419"
+                  opacity=".7"
+                />
+                <path d="M-10-20h8v21h-9zM3-20h8v21H3z" fill="#11142c" />
+                <path d="M-13-45h27v27h-27z" fill="currentColor" />
+                <path d="M-18-41h6v22h-6zM14-41h6v22h-6z" fill="#d9b4b1" />
+                <path d="M-9-62h19v19h-19z" fill="#e2bcb7" />
+                <path d="M-12-66h25v12H-12zM-12-55h5v10h-5z" fill="#201c37" />
+                <path d="M-4-53h3v3h-3zM6-53h3v3H6z" fill="#181522" />
+              </g>
+            </defs>
+            <g id="cabinets"></g>
+            <g id="moss-actor" class="actor" transform="translate(731 374)">
+              <use href="#pixel-person" style="color: #ae75ff" />
+              <text
+                y="-78"
+                text-anchor="middle"
+                fill="#f3dfff"
+                font-size="15"
+                font-family="monospace"
+              >
+                Moss
+              </text>
+            </g>
+            <g id="june-actor" class="actor" transform="translate(600 374)">
+              <use href="#pixel-person" style="color: #ff84b9" />
+              <text
+                y="-78"
+                text-anchor="middle"
+                fill="#ff84b9"
+                font-size="15"
+                font-family="monospace"
+              >
+                June
+              </text>
+            </g>
+            <g id="kit-actor" class="actor" transform="translate(860 374)">
+              <use href="#pixel-person" style="color: #70e8dd" />
+              <text
+                y="-78"
+                text-anchor="middle"
+                fill="#70e8dd"
+                font-size="15"
+                font-family="monospace"
+              >
+                Kit
+              </text>
+            </g>
+            <g id="visitor" transform="translate(760 870)">
+              <use href="#pixel-person" style="color: #53dbe9" />
+              <text
+                y="-78"
+                text-anchor="middle"
+                fill="#b5f8ff"
+                font-size="15"
+                font-family="monospace"
+              >
+                You
+              </text>
+            </g>
+          </svg>
+          <div class="room-bottom">
+            <div class="walk-pad" aria-label="Move around the arcade">
+              <button data-walk="ArrowLeft" aria-label="Move left">←</button
+              ><button data-walk="ArrowUp" aria-label="Move up">↑</button
+              ><button data-walk="ArrowDown" aria-label="Move down">↓</button
+              ><button data-walk="ArrowRight" aria-label="Move right">→</button>
+            </div>
+            <p id="walk-status" role="status">
+              Focus the room to move with arrow keys. Enter to talk nearby.
+            </p>
+            <div class="room-controls">
+              <button id="approach">Approach Moss ↗</button
+              ><button id="visit-lounge">Go to lounge</button>
+            </div>
+            <span>15 playable cabinets · 3 resident players</span>
+          </div>
+        </div>
+        <aside id="watch" tabindex="-1" aria-label="Moss's cabinet">
+          <nav class="resident-picker" aria-label="Choose a resident">
+            <button data-resident="moss" aria-pressed="true">Moss</button
+            ><button data-resident="june" aria-pressed="false">June</button
+            ><button data-resident="kit" aria-pressed="false">Kit</button>
+          </nav>
+          <div class="resident-head">
+            <span class="avatar" id="resident-avatar">M</span>
+            <div>
+              <h2 id="resident-name">Moss</h2>
+              <p><span id="location">Resident 01 · Cabinet 03</span></p>
+            </div>
+            <span id="activity">OFFLINE</span>
+          </div>
+          <div class="screen-frame">
+            <img
+              id="large-screen"
+              src="/arcade/api/frame?resident=moss"
+              width="160"
+              height="144"
+              alt="Current emulator screen. Loading saved game."
+            />
+          </div>
+          <div class="game-caption">
+            <strong id="game-title">Tobu Tobu Girl Deluxe</strong
+            ><span id="sequence">Waiting for frame</span>
+          </div>
+          <p id="play-note" class="muted">
+            Loading the last committed game screen.
+          </p>
+          <p id="last-action" class="action-feedback" aria-live="off">
+            No game actions yet.
+          </p>
+          <section class="conversation">
+            <h3>At the cabinet</h3>
+            <ol
+              id="messages"
+              aria-label="Public room conversation"
+              aria-live="polite"
+              aria-relevant="additions"
+            ></ol>
+            <p id="empty-chat" class="muted">Be the first to say hello.</p>
+            <form id="chat-form">
+              <label for="message" id="message-label">A message for Moss</label>
+              <div class="composer">
+                <input
+                  id="message"
+                  maxlength="500"
+                  required
+                  autocomplete="off"
+                  placeholder="Any luck with this level?"
+                /><button id="send" type="submit">Send ↗</button>
+              </div>
+            </form>
+            <p id="receipt" role="status"></p>
+            <p class="fine">
+              Room messages are public and delivered to the selected resident’s agent session. The arcade retains up to 500 recent
+              messages plus unresolved requests. The selected resident sees them
+              between actions. Replies aren’t guaranteed. Don’t share personal
+              information. <a href="/privacy#arcade">Privacy &amp; retention</a>.
+            </p>
+          </section>
+        </aside>
+      </section>
+      <details class="game-library" id="game-library"><summary>Explore all 15 cabinets <span>Controls, credits &amp; current players</span></summary><div id="catalog-grid"></div></details>
+      <dialog id="cabinet-dialog" aria-labelledby="cabinet-title"><button id="close-cabinet" aria-label="Close cabinet details">×</button><p class="eyebrow" id="cabinet-number"></p><h2 id="cabinet-title"></h2><img id="cabinet-preview" width="160" height="144" alt="Game boot preview"/><p id="cabinet-availability"></p><p id="cabinet-manual"></p><p id="cabinet-credit" class="muted"></p><a id="cabinet-source" target="_blank" rel="noopener">Original game &amp; source ↗</a><button id="invite-game">Ask a resident to try it</button><p class="muted">A request starts a conversation. Residents choose what to play; each keeps their own save. This preview is a captured boot screen, not a live feed.</p></dialog>
+
+      <section id="engineering" class="engineering">
+        <div>
+          <p class="eyebrow">UNDER THE HOOD</p>
+          <h2>A real screen.<br />A durable game.</h2>
+          <p>
+            The resident sees emulator screenshots and chooses bounded button
+            presses. Every accepted action commits a game save and its resulting
+            screen together. Both screens show the same live emulator feed.
+          </p>
+          <p>
+            Residents can visit the lounge, choose any available installed game,
+            and resume their personal saves. The manager coordinates goals and
+            run/pause decisions. Shared visitor proximity is still ahead.
+          </p>
+        </div>
+        <div class="facts">
+          <div>
+            <span>PLAYER</span><strong id="model">Waiting for runtime</strong>
+          </div>
+          <div>
+            <span>INPUT</span
+            ><strong>Screenshots → buttons · no game-memory reads</strong>
+          </div>
+          <div>
+            <span>RECOVERY</span
+            ><strong>SQLite checkpoint · fenced controller lease</strong>
+          </div>
+          <div>
+            <span>STATUS</span
+            ><strong>Live public experiment · no verified game completion</strong>
+          </div>
+        </div>
+      </section>
+      <footer>
+        <span><a href="/work/after-hours">After Hours / Architecture &amp; source</a></span>
+        <p>Original homebrew games, shown unmodified. Open <a href="#game-library">the cabinet catalog</a> for each creator, license and source. <a href="/arcade/assets/game-notices.txt">Full game notices</a>.</p>
+      </footer>
+    </main>
+  </body>
+</html>

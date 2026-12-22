@@ -1,0 +1,609 @@
+"""One emulator, one durable state. SQLite commits state/frame/action as a unit."""
+
+from __future__ import annotations
+import contextlib, fcntl, hashlib, io, json, sqlite3, threading, time, base64
+from pathlib import Path
+from importlib.metadata import version
+from pyboy import PyBoy
+from .inbox import Inbox
+from .live import LiveFrame
+from .engine_errors import Conflict
+
+BUTTONS = frozenset(("up", "down", "left", "right", "a", "b", "start", "select"))
+
+
+class Engine:
+    def __init__(
+        self,
+        state_dir: Path,
+        rom: Path,
+        realtime=False,
+        resident_name="Moss",
+        games=None,
+        game_id=None,
+        continuous=False,
+    ):
+        self.continuous = continuous
+        self.clock_stop = threading.Event()
+        self.clock_thread = None
+        self.games = games or {}
+        self.game_id = game_id
+        self.realtime = realtime
+        self.live = LiveFrame()
+        self.live.continuous = continuous
+        self.root = state_dir
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.guard = (state_dir / "engine.lock").open("a+")
+        try:
+            fcntl.flock(self.guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            self.guard.close()
+            raise Conflict("Another emulator owns this state directory.")
+        self.lock = threading.RLock()
+        try:
+            self.db = sqlite3.connect(
+                state_dir / "world.sqlite", check_same_thread=False
+            )
+            self.db.row_factory = sqlite3.Row
+            self.db.executescript("""PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+              CREATE TABLE IF NOT EXISTS current(id INTEGER PRIMARY KEY CHECK(id=1), seq INTEGER NOT NULL, frames INTEGER NOT NULL, rom_hash TEXT NOT NULL, core TEXT NOT NULL, state BLOB NOT NULL, png BLOB NOT NULL, updated REAL NOT NULL);
+              CREATE TABLE IF NOT EXISTS input_plans(plan_id TEXT PRIMARY KEY,payload_hash TEXT NOT NULL,created REAL NOT NULL);
+              CREATE TABLE IF NOT EXISTS actions(action_id TEXT PRIMARY KEY, payload_hash TEXT NOT NULL, seq INTEGER NOT NULL, buttons TEXT NOT NULL, frames INTEGER NOT NULL, at REAL NOT NULL);
+              CREATE TABLE IF NOT EXISTS control(id INTEGER PRIMARY KEY CHECK(id=1), epoch INTEGER NOT NULL, owner TEXT, expires REAL NOT NULL, paused INTEGER NOT NULL);
+              INSERT OR IGNORE INTO control VALUES(1,0,NULL,0,1);
+              CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY AUTOINCREMENT, speaker TEXT NOT NULL, text TEXT NOT NULL, at REAL NOT NULL, kind TEXT NOT NULL);
+              CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+              CREATE TABLE IF NOT EXISTS budget(id INTEGER PRIMARY KEY CHECK(id=1),remaining INTEGER NOT NULL);
+              INSERT OR IGNORE INTO budget VALUES(1,0);
+              CREATE TABLE IF NOT EXISTS world(id INTEGER PRIMARY KEY CHECK(id=1),location TEXT NOT NULL);
+              INSERT OR IGNORE INTO world VALUES(1,'cabinet');
+              CREATE TABLE IF NOT EXISTS clips(id INTEGER PRIMARY KEY CHECK(id=1),seq INTEGER NOT NULL,data TEXT NOT NULL);
+              CREATE TABLE IF NOT EXISTS game_saves(game_id TEXT PRIMARY KEY,rom_hash TEXT NOT NULL,core TEXT NOT NULL,frames INTEGER NOT NULL,state BLOB NOT NULL,png BLOB NOT NULL);
+              CREATE TABLE IF NOT EXISTS game_choices(request_id TEXT PRIMARY KEY,game_id TEXT NOT NULL,receipt TEXT NOT NULL);
+              CREATE TABLE IF NOT EXISTS world_events(id INTEGER PRIMARY KEY AUTOINCREMENT,destination TEXT NOT NULL,at REAL NOT NULL);
+
+            """)
+            self.inbox = Inbox(self.db, resident_name)
+            active = self.db.execute(
+                "SELECT value FROM meta WHERE key='active_game'"
+            ).fetchone()
+            if active and self.games:
+                self.game_id = active[0]
+                if self.game_id not in self.games:
+                    raise Conflict("Saved game is not installed")
+                rom = Path(self.games[self.game_id]["path"])
+            self.live.game_id = self.game_id
+            self.rom_hash = hashlib.sha256(rom.read_bytes()).hexdigest()
+            self.core = version("pyboy")
+            self.pyboy = PyBoy(
+                io.BytesIO(rom.read_bytes()), window="null", sound_emulated=False
+            )
+            row = self.db.execute("SELECT * FROM current").fetchone()
+            if row:
+                if row["rom_hash"] != self.rom_hash or row["core"] != self.core:
+                    self.close()
+                    raise Conflict(
+                        "Save belongs to a different ROM or emulator version."
+                    )
+                self.pyboy.load_state(io.BytesIO(row["state"]))
+            else:
+                self.pyboy.tick(120, True)
+                state, png = self.snapshot()
+                with self.db:
+                    self.db.execute(
+                        "INSERT INTO current VALUES(1,0,120,?,?,?,?,?)",
+                        (self.rom_hash, self.core, state, png, time.time()),
+                    )
+            # A new server invalidates any old process's control lease. State is preserved.
+            with self.db:
+                self.db.execute(
+                    "UPDATE control SET epoch=epoch+1,owner=NULL,expires=0,paused=1"
+                )
+            current = self.db.execute("SELECT seq,frames,png FROM current").fetchone()
+            self.live.publish(
+                current["png"],
+                seq=current["seq"],
+                game_frame=current["frames"],
+                phase="committed",
+            )
+        except BaseException:
+            self.close()
+            raise
+        if continuous:
+            self.clock_thread = threading.Thread(
+                target=self._clock_loop, name="emulator-clock", daemon=True
+            )
+            self.clock_thread.start()
+
+    def _clock_loop(self):
+        # The same lock serializes game input, idle ticks, switching and checkpoints.
+        # Never catch up a backlog after a long model command or system sleep.
+        next_tick = time.monotonic() + 4 / 60
+        while not self.clock_stop.wait(max(0, next_tick - time.monotonic())):
+            next_tick = time.monotonic() + 4 / 60
+            with self.lock:
+                control = self.db.execute("SELECT * FROM control").fetchone()
+                if (
+                    control["paused"]
+                    or not control["owner"]
+                    or control["expires"] <= time.time()
+                ):
+                    continue
+                if (
+                    self.db.execute("SELECT location FROM world").fetchone()[0]
+                    != "cabinet"
+                ):
+                    continue
+                before = self.db.execute("SELECT * FROM current").fetchone()
+                try:
+                    self.pyboy.tick(4, True)
+                    saved, png = self.snapshot()
+                    with self.db:
+                        self.db.execute(
+                            "UPDATE current SET frames=frames+4,state=?,png=?,updated=?",
+                            (saved, png, time.time()),
+                        )
+                    self.live.publish(
+                        png,
+                        seq=before["seq"],
+                        phase="running",
+                        game_frame=before["frames"] + 4,
+                    )
+                except BaseException:
+                    self.pyboy.load_state(io.BytesIO(before["state"]))
+                    self.pause()
+                    self.live.publish(
+                        before["png"],
+                        seq=before["seq"],
+                        phase="recovered",
+                        game_frame=before["frames"],
+                    )
+                    return
+
+    def snapshot(self):
+        save, frame = io.BytesIO(), io.BytesIO()
+        self.pyboy.save_state(save)
+        self.pyboy.screen.image.save(frame, format="PNG")
+        return save.getvalue(), frame.getvalue()
+
+    def state(self):
+        with self.lock:
+            row = self.db.execute(
+                "SELECT seq,frames,rom_hash,core,updated FROM current"
+            ).fetchone()
+            c = self.db.execute("SELECT * FROM control").fetchone()
+            m = self.db.execute(
+                "SELECT value FROM meta WHERE key='resident_status'"
+            ).fetchone()
+            last_action = self.db.execute(
+                "SELECT seq,buttons,frames,at FROM actions ORDER BY seq DESC LIMIT 1"
+            ).fetchone()
+            last_choice = self.db.execute(
+                "SELECT receipt FROM game_choices ORDER BY rowid DESC LIMIT 1"
+            ).fetchone()
+            if last_action and last_choice and json.loads(last_choice[0])["seq"] >= last_action["seq"]:
+                last_action = None
+            location = self.db.execute("SELECT location FROM world").fetchone()[0]
+            return {
+                **dict(row),
+                "game_id": self.game_id,
+                "clock_mode": "continuous" if self.continuous else "decision-paced",
+                "world": {
+                    "location": location,
+                    "destinations": ["cabinet", "lounge", "noticeboard"],
+                    "events": [
+                        dict(r)
+                        for r in self.db.execute(
+                            "SELECT * FROM world_events ORDER BY id DESC LIMIT 6"
+                        )
+                    ],
+                },
+                "last_action": {
+                    **dict(last_action),
+                    "buttons": json.loads(last_action["buttons"]),
+                }
+                if last_action
+                else None,
+                "paused": bool(c["paused"]),
+                "controller_active": bool(c["owner"] and c["expires"] > time.time()),
+                "resident": json.loads(m[0])
+                if m
+                else {"activity": "offline", "model": None},
+                "messages": [
+                    dict(r)
+                    for r in self.db.execute(
+                        "SELECT m.id,m.speaker,m.text,m.at,m.kind,i.status AS delivery FROM messages m LEFT JOIN inbox i ON i.message_id=m.id ORDER BY m.id DESC LIMIT 30"
+                    )
+                ][::-1],
+            }
+
+    def frame(self):
+        with self.lock:
+            row = self.db.execute("SELECT seq,png FROM current").fetchone()
+            return row["seq"], row["png"]
+
+    def claim(self, owner):
+        with self.lock, self.db:
+            c = self.db.execute("SELECT * FROM control").fetchone()
+            if c["owner"] and c["expires"] > time.time() and c["owner"] != owner:
+                raise Conflict("Resident already has a controller.")
+            epoch = c["epoch"] + 1
+            self.db.execute(
+                "UPDATE control SET epoch=?,owner=?,expires=?,paused=0",
+                (epoch, owner, time.time() + 90),
+            )
+            return {"epoch": epoch, "seq": self.state()["seq"]}
+
+    def check(self, owner, epoch):
+        c = self.db.execute("SELECT * FROM control").fetchone()
+        if (
+            c["owner"] != owner
+            or c["epoch"] != epoch
+            or c["expires"] < time.time()
+            or c["paused"]
+        ):
+            raise Conflict("Control lease is paused, expired or superseded.")
+
+    def heartbeat(self, owner, epoch):
+        with self.lock, self.db:
+            self.check(owner, epoch)
+            self.db.execute("UPDATE control SET expires=?", (time.time() + 90,))
+
+    def pause(self):
+        with self.lock, self.db:
+            self.db.execute(
+                "UPDATE control SET paused=1,owner=NULL,expires=0,epoch=epoch+1"
+            )
+
+    def move(self, owner, epoch, destination):
+        if destination not in ("cabinet", "lounge", "noticeboard"):
+            raise ValueError("Unknown room destination.")
+        with self.lock, self.db:
+            self.check(owner, epoch)
+            current = self.db.execute("SELECT location FROM world").fetchone()[0]
+            if current == destination:
+                return {"location": current, "changed": False}
+            if self.db.execute("SELECT remaining FROM budget").fetchone()[0] <= 0:
+                raise Conflict("Turn action budget exhausted.")
+            self.db.execute("UPDATE world SET location=?", (destination,))
+            self.db.execute("UPDATE budget SET remaining=remaining-1")
+            self.db.execute(
+                "INSERT INTO world_events(destination,at) VALUES(?,?)",
+                (destination, time.time()),
+            )
+            self.db.execute(
+                "DELETE FROM world_events WHERE id <= (SELECT MAX(id)-500 FROM world_events)"
+            )
+            return {"location": destination, "changed": True}
+
+    def begin_turn(self, owner, epoch, actions):
+        if not 1 <= actions <= 6:
+            raise ValueError("Turn budget must be 1–6 actions.")
+        with self.lock, self.db:
+            self.check(owner, epoch)
+            self.db.execute("UPDATE budget SET remaining=?", (actions,))
+
+    def act_sequence(self, owner, epoch, plan_id, expected_seq, steps):
+        if not 1 <= len(steps) <= 6 or sum(s["frames"] for s in steps) > 360:
+            raise ValueError("Plan requires 1–6 steps and at most 360 frames")
+        for step in steps:
+            self.validate_input(step["buttons"], step["frames"])
+        digest = hashlib.sha256(
+            json.dumps(
+                [expected_seq, steps], sort_keys=True, separators=(",", ":")
+            ).encode()
+        ).hexdigest()
+        with self.lock, self.db:
+            self.check(owner, epoch)
+            existing = self.db.execute(
+                "SELECT payload_hash FROM input_plans WHERE plan_id=?", (plan_id,)
+            ).fetchone()
+            if existing and existing[0] != digest:
+                raise Conflict("Input plan ID reused with different steps")
+            missing = sum(
+                not self.db.execute(
+                    "SELECT 1 FROM actions WHERE action_id=?", (f"plan:{plan_id}:{i}",)
+                ).fetchone()
+                for i in range(len(steps))
+            )
+            if missing > self.db.execute("SELECT remaining FROM budget").fetchone()[0]:
+                raise Conflict("Plan exceeds remaining turn action budget")
+            self.db.execute(
+                "INSERT OR IGNORE INTO input_plans VALUES(?,?,?)",
+                (plan_id, digest, time.time()),
+            )
+        receipts = []
+        for i, step in enumerate(steps):
+            try:
+                receipt = self.act(
+                    owner=owner,
+                    epoch=epoch,
+                    action_id=f"plan:{plan_id}:{i}",
+                    expected_seq=expected_seq + i,
+                    **step,
+                )
+                receipts.append(receipt)
+            except (Conflict, ValueError) as error:
+                return {
+                    "plan_id": plan_id,
+                    "completed_steps": len(receipts),
+                    "interrupted": True,
+                    "reason": str(error),
+                    "receipts": receipts,
+                }
+        return {
+            "plan_id": plan_id,
+            "completed_steps": len(receipts),
+            "interrupted": False,
+            "receipts": receipts,
+        }
+
+    @staticmethod
+    def validate_input(buttons, frames):
+        if (
+            not 1 <= frames <= 120
+            or len(buttons) > 4
+            or len(set(buttons)) != len(buttons)
+            or not set(buttons) <= BUTTONS
+        ):
+            raise ValueError("Invalid bounded game action")
+        if {"up", "down"} <= set(buttons) or {"left", "right"} <= set(buttons):
+            raise ValueError("Opposite directions cannot be held together")
+
+    def act(self, *, owner, epoch, action_id, expected_seq, buttons, frames):
+        self.validate_input(buttons, frames)
+        payload = hashlib.sha256(
+            json.dumps(
+                [expected_seq, sorted(buttons), frames], separators=(",", ":")
+            ).encode()
+        ).hexdigest()
+        with self.lock:
+            self.check(owner, epoch)
+            if self.db.execute("SELECT location FROM world").fetchone()[0] != "cabinet":
+                raise Conflict("Return to your cabinet before pressing game buttons.")
+            duplicate = self.db.execute(
+                "SELECT * FROM actions WHERE action_id=?", (action_id,)
+            ).fetchone()
+            if duplicate:
+                if duplicate["payload_hash"] != payload:
+                    raise Conflict("Action ID was reused for different inputs.")
+                return {
+                    "seq": duplicate["seq"],
+                    "duplicate": True,
+                    "action_id": action_id,
+                }
+            if self.db.execute("SELECT remaining FROM budget").fetchone()[0] <= 0:
+                raise Conflict("Turn action budget exhausted; finish this turn.")
+            before = self.db.execute("SELECT * FROM current").fetchone()
+            if before["seq"] != expected_seq:
+                raise Conflict("Frame changed; observe before acting.")
+            try:
+                for button in buttons:
+                    self.pyboy.button_press(button)
+                captured = []
+                started = time.monotonic()
+                elapsed = 0
+                # Actual intermediate frames, bounded to 30 samples plus final release.
+                while elapsed < frames:
+                    step = min(4, frames - elapsed)
+                    self.pyboy.tick(step, True)
+                    elapsed += step
+                    buffer = io.BytesIO()
+                    self.pyboy.screen.image.save(buffer, format="PNG")
+                    if self.realtime:
+                        time.sleep(max(0, started + elapsed / 60 - time.monotonic()))
+                    self.live.publish(
+                        buffer.getvalue(),
+                        seq=before["seq"] + 1,
+                        phase="running",
+                        game_frame=before["frames"] + elapsed,
+                    )
+                    captured.append(
+                        {
+                            "at_frame": elapsed,
+                            "png": base64.b64encode(buffer.getvalue()).decode(),
+                        }
+                    )
+                for button in buttons:
+                    self.pyboy.button_release(button)
+                # Process release events before checkpointing: no held inputs on recovery.
+                self.pyboy.tick(1, True)
+                saved, png = self.snapshot()
+                seq = before["seq"] + 1
+                captured.append(
+                    {"at_frame": frames + 1, "png": base64.b64encode(png).decode()}
+                )
+                clip = json.dumps(
+                    {
+                        "seq": seq,
+                        "fps": 60,
+                        "duration_frames": frames + 1,
+                        "frames": captured,
+                    }
+                )
+                with self.db:
+                    self.db.execute(
+                        "UPDATE current SET seq=?,frames=?,state=?,png=?,updated=?",
+                        (seq, before["frames"] + frames + 1, saved, png, time.time()),
+                    )
+                    self.db.execute(
+                        "INSERT INTO clips VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET seq=excluded.seq,data=excluded.data",
+                        (seq, clip),
+                    )
+                    self.db.execute("UPDATE budget SET remaining=remaining-1")
+                    self.db.execute(
+                        "INSERT INTO actions VALUES(?,?,?,?,?,?)",
+                        (
+                            action_id,
+                            payload,
+                            seq,
+                            json.dumps(buttons),
+                            frames,
+                            time.time(),
+                        ),
+                    )
+                self.live.publish(
+                    png,
+                    seq=seq,
+                    phase="committed",
+                    game_frame=before["frames"] + frames + 1,
+                )
+                return {
+                    "seq": seq,
+                    "duplicate": False,
+                    "action_id": action_id,
+                    "advanced_frames": frames + 1,
+                }
+            except BaseException:
+                self.db.rollback()
+                self.pyboy.load_state(io.BytesIO(before["state"]))
+                self.live.publish(
+                    before["png"],
+                    seq=before["seq"],
+                    phase="recovered",
+                    game_frame=before["frames"],
+                )
+                raise
+
+    def choose_game(self, owner, epoch, request_id, game_id):
+        if game_id not in self.games:
+            raise ValueError("Game is not installed")
+        with self.lock:
+            self.check(owner, epoch)
+            prior = self.db.execute(
+                "SELECT * FROM game_choices WHERE request_id=?", (request_id,)
+            ).fetchone()
+            if prior:
+                if prior["game_id"] != game_id:
+                    raise Conflict("Choice ID reused for another game")
+                return json.loads(prior["receipt"])
+            if self.db.execute("SELECT remaining FROM budget").fetchone()[0] <= 0:
+                raise Conflict("Turn action budget exhausted")
+            if game_id == self.game_id:
+                self.move(owner, epoch, "cabinet")
+                return {
+                    "game_id": game_id,
+                    "seq": self.state()["seq"],
+                    "changed": False,
+                }
+            game = self.games[game_id]
+            data = Path(game["path"]).read_bytes()
+            if hashlib.sha256(data).hexdigest() != game["sha256"]:
+                raise Conflict("Game binary changed")
+            replacement = PyBoy(io.BytesIO(data), window="null", sound_emulated=False)
+            old = self.pyboy
+            old_id, old_hash = self.game_id, self.rom_hash
+            try:
+                parked = self.db.execute(
+                    "SELECT * FROM game_saves WHERE game_id=?", (game_id,)
+                ).fetchone()
+                if parked:
+                    if (
+                        parked["rom_hash"] != game["sha256"]
+                        or parked["core"] != self.core
+                    ):
+                        raise Conflict("Parked save version mismatch")
+                    replacement.load_state(io.BytesIO(parked["state"]))
+                    frames = parked["frames"]
+                else:
+                    replacement.tick(120, True)
+                    frames = 120
+                before = self.db.execute("SELECT * FROM current").fetchone()
+                self.pyboy = replacement
+                saved, png = self.snapshot()
+                seq = before["seq"] + 1
+                receipt = {
+                    "game_id": game_id,
+                    "seq": seq,
+                    "changed": True,
+                    "resumed_save": bool(parked),
+                }
+                with self.db:
+                    self.db.execute(
+                        "INSERT INTO game_saves VALUES(?,?,?,?,?,?) ON CONFLICT(game_id) DO UPDATE SET rom_hash=excluded.rom_hash,core=excluded.core,frames=excluded.frames,state=excluded.state,png=excluded.png",
+                        (
+                            old_id,
+                            old_hash,
+                            self.core,
+                            before["frames"],
+                            before["state"],
+                            before["png"],
+                        ),
+                    )
+                    self.db.execute(
+                        "UPDATE current SET seq=?,frames=?,rom_hash=?,state=?,png=?,updated=?",
+                        (seq, frames, game["sha256"], saved, png, time.time()),
+                    )
+                    self.db.execute(
+                        "INSERT INTO meta VALUES('active_game',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        (game_id,),
+                    )
+                    self.db.execute("UPDATE world SET location='cabinet'")
+                    self.db.execute("UPDATE budget SET remaining=remaining-1")
+                    self.db.execute("DELETE FROM clips")
+                    self.db.execute(
+                        "INSERT INTO game_choices VALUES(?,?,?)",
+                        (request_id, game_id, json.dumps(receipt)),
+                    )
+                self.game_id, self.rom_hash = game_id, game["sha256"]
+                self.live.game_id = game_id
+                self.live.publish(png, seq=seq, phase="committed", game_frame=frames)
+            except BaseException:
+                self.pyboy = old
+                replacement.stop(save=False)
+                raise
+            old.stop(save=False)
+            return receipt
+
+    def say(self, speaker, text, kind):
+        with self.lock, self.db:
+            cur = self.db.execute(
+                "INSERT INTO messages(speaker,text,at,kind) VALUES(?,?,?,?)",
+                (speaker, text, time.time(), kind),
+            )
+            # Bound local transcript, including agent speech.
+            self.inbox.prune()
+            return {"id": cur.lastrowid, "status": "recorded"}
+
+    def clip(self):
+        with self.lock:
+            row = self.db.execute("SELECT data FROM clips WHERE id=1").fetchone()
+            return json.loads(row[0]) if row else None
+
+    def receive_message(self, request_id, text, client):
+        with self.lock, self.db:
+            return self.inbox.receive(request_id, text, client)
+
+    def pending_messages(self, owner, epoch):
+        with self.lock:
+            self.check(owner, epoch)
+            return {
+                **self.inbox.pending(),
+                "actions_remaining": self.db.execute(
+                    "SELECT remaining FROM budget"
+                ).fetchone()[0],
+            }
+
+    def resolve_message(self, owner, epoch, message_id, text=None):
+        with self.lock, self.db:
+            self.check(owner, epoch)
+            return self.inbox.resolve(message_id, text)
+
+    def set_status(self, data):
+        with self.lock, self.db:
+            self.db.execute(
+                "INSERT INTO meta VALUES('resident_status',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (json.dumps(data),),
+            )
+
+    def close(self):
+        self.clock_stop.set()
+        if self.clock_thread and self.clock_thread is not threading.current_thread():
+            self.clock_thread.join(5)
+        with contextlib.suppress(Exception):
+            self.pyboy.stop(save=False)
+        with contextlib.suppress(Exception):
+            self.db.close()
+        with contextlib.suppress(Exception):
+            fcntl.flock(self.guard, fcntl.LOCK_UN)
+            self.guard.close()

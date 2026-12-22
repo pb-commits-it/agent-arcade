@@ -1,0 +1,13 @@
+{
+  "name": "after-hours-agent-arcade",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "agent": "node agent/runner.mjs"
+  },
+  "dependencies": {
+    "@agentclientprotocol/codex-acp": "1.10.0",
+    "@agentclientprotocol/sdk": "1.4.0"
+  }
+}

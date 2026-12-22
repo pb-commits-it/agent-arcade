@@ -1,0 +1,11 @@
+[Unit]
+Description=Consistent private After Hours SQLite backup
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/after-hours/current/deploy/backup.py
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/backups/after-hours /var/lib/after-hours
+ProtectHome=yes
+PrivateTmp=yes

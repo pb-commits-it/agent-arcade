@@ -1,0 +1,31 @@
+[Unit]
+Description=After Hours public stream and conversation edge
+After=after-hours-engine.service
+Wants=after-hours-engine.service
+[Service]
+DynamicUser=yes
+WorkingDirectory=/opt/after-hours/current
+LoadCredential=ingress:/var/lib/after-hours/ingress-token
+Environment=ARCADE_PUBLIC_ORIGIN=https://drbee.me
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/after-hours/current/.venv/bin/python -m uvicorn arcade.public:create_public_app --factory --host 127.0.0.1 --port 8791 --no-access-log --proxy-headers --forwarded-allow-ips=127.0.0.1
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+KillMode=control-group
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+UMask=0077
+MemoryMax=256M
+CPUQuota=100%
+TasksMax=48
+[Install]
+WantedBy=multi-user.target

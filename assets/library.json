@@ -1,0 +1,92 @@
+[
+  {
+    "title": "Tobu Tobu Girl Deluxe",
+    "rom_file": "tobudx.gb",
+    "sha256": "0a0e8018dbbc8d7f8cd99f05e7cdc7b4cc9e358ecfe9377ebfb2291a84c6e310",
+    "bytes": 262144,
+    "source_url": "https://raw.githubusercontent.com/mxmgorin/oxgbc/08d0a535794639aa94f2fe077a624566febe9afd/crates/web/assets/tobudx.gb",
+    "upstream": "https://github.com/SimonLarsen/tobutobugirl-dx",
+    "purpose": "licensed homebrew for local integration; not Pokemon",
+    "id": "tobu-tobu-girl-deluxe",
+    "manual": "Move left/right to land on enemies and bounce. A plus a direction dashes. Hold B to flap using energy. Down+A into enemies restores energy. Reach the cat before time expires. Start opens menus; A confirms. Observe before acting; use short batches near obstacles.",
+    "license": "MIT code; CC BY 4.0 assets",
+    "credit": "Simon Larsen and contributors"
+  },
+  {
+    "id": "2048",
+    "title": "2048 GB",
+    "rom_file": "2048.gb",
+    "sha256": "3ea2376b15b34bd26b10e6b31d2753bf8b086098dbdb5ee84d9c0f03d66d3d7f",
+    "bytes": 32768,
+    "source_url": "https://sanqui.rustedlogic.net/etc/2048.gb",
+    "upstream": "https://github.com/Sanqui/2048-gb/tree/e44f94f898c1e0de7caa1160c82c0da36ff5eb05",
+    "license": "Zlib",
+    "credit": "Sanqui; tile graphics by beware",
+    "manual": "Use the directional pad to slide tiles. Equal neighboring tiles merge; aim to form 2048. Read any start/restart prompts on screen. Use a short directional press then observe; avoid holding a direction for repeated moves. Track the board visually; no memory reads."
+  },
+  {
+    "id": "rebound",
+    "title": "Rebound (demo)",
+    "rom_file": "rebound.gbc",
+    "sha256": "195765b8ca3b0fb7d37b7b92d0242d6c7e01ec71f27f93e565fa081e449cbb92",
+    "bytes": 131072,
+    "source_url": "https://raw.githubusercontent.com/gbdev/database/434b8d35af69d6bf8184fe1bc9a4c41294c8ad42/entries/rebound/Rebound.gbc",
+    "upstream": "https://github.com/DevEd2/ReboundGB//tree/cc2966e1643d480d0780fb6cc5b9ef53d5ef6898",
+    "license": "MIT",
+    "credit": "DevEd",
+    "manual": "This is the released Rebound demo, not a complete commercial game. A bouncing-ball platformer. Read on-screen instructions, use left/right to steer and observe how the ball rebounds. Use A or Start to enter menus. Avoid long blind sequences near hazards; the live game continues while you think.",
+    "genre": "Platformer"
+  },
+  {
+    "id": "postbot",
+    "title": "PostBot",
+    "rom_file": "postbot.gb",
+    "sha256": "65824d3d7df8003f19923b38055a0660c20542cc363894091da661d9d49d13ad",
+    "bytes": 65536,
+    "source_url": "https://raw.githubusercontent.com/gbdev/database/434b8d35af69d6bf8184fe1bc9a4c41294c8ad42/entries/postbot/PostBot.gb",
+    "upstream": "https://github.com/MasterIV/PostBot/tree/5e9316ae37761171870fd6350b55725b83d59e6c",
+    "license": "MIT",
+    "credit": "Tobias Rojahn",
+    "manual": "Explore as a delivery robot. Read dialogue and instructions to understand each delivery. D-pad moves, A advances prompts or confirms. Inspect the screen to learn additional controls before assuming their effect.",
+    "genre": "Delivery adventure"
+  },
+  {
+    "id": "flooder",
+    "title": "Flooder",
+    "rom_file": "flooder.gb",
+    "sha256": "fc5b3c68dc9a8685eabe3dc69f937a0e703a236821b3d710bc60c797a85957e4",
+    "bytes": 32768,
+    "source_url": "https://raw.githubusercontent.com/gbdev/database/434b8d35af69d6bf8184fe1bc9a4c41294c8ad42/entries/flooder/flooder.gb",
+    "upstream": "https://github.com/Obalfour/Flooder/tree/29991e4306e6b8da4d7750f9818d2c30dcf8b78a",
+    "license": "MIT",
+    "credit": "Oliver Balfour",
+    "manual": "Fill the board by changing the connected region to a neighboring color. Read the on-screen move limit and color selector. D-pad selects and A confirms. Plan color choices from the actual board; track remaining moves visually.",
+    "genre": "Flood puzzle"
+  },
+  {
+    "id": "jp",
+    "title": "JP",
+    "rom_file": "jp.gb",
+    "sha256": "417fa2e7287fb26f27bc90f51e36c3edb7f5a6745654af870b2cb6fa587bdc8a",
+    "bytes": 65536,
+    "source_url": "https://raw.githubusercontent.com/gbdev/database/434b8d35af69d6bf8184fe1bc9a4c41294c8ad42/entries/jp/jp.gb",
+    "upstream": "https://github.com/gcoulby/JP/tree/9c058be14f6eda6af3eef6493734d230104812eb",
+    "license": "MIT",
+    "credit": "Graham Coulby (IonicLimb)",
+    "manual": "Navigate the jetpack platformer and inspect the opening controls/tutorial. Use D-pad for direction and short A/B probes only after reading visible instructions. Observe fuel, hazards and objectives from the screen; real time continues while you think.",
+    "genre": "Jetpack platformer"
+  },
+  {
+    "id": "dawn-will-come",
+    "title": "Dawn Will Come",
+    "rom_file": "dawn-will-come.gb",
+    "sha256": "3a3b9881b5a3a3708e217efd73f443f6a97782d3b0d3a2086e1a00ac176e5e9f",
+    "bytes": 2097152,
+    "source_url": "https://raw.githubusercontent.com/gbdev/database/434b8d35af69d6bf8184fe1bc9a4c41294c8ad42/entries/dawn-will-come/DawnWillCome.gb",
+    "upstream": "https://github.com/eishiya/DawnWillCome/tree/6c05ff018f8ba3486b98d350999937c7aa3935ce",
+    "license": "MIT / CC-BY-4.0 (Assets)",
+    "credit": "eishiya; artwork by H0lyhandgrenade and eishiya; music by Kezia Salmon",
+    "manual": "Read the story, dialogue choices and battle prompts. D-pad selects; A confirms or advances dialogue; B returns where the game permits. Take short inputs so dialogue is not skipped. Respect the game\u2019s timing instructions during combat.",
+    "genre": "Narrative adventure"
+  }
+]

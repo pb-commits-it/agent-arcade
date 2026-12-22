@@ -1,0 +1,34 @@
+[Unit]
+Description=After Hours persistent Codex world supervisor
+After=network-online.target after-hours-engine.service
+Wants=network-online.target after-hours-engine.service
+[Service]
+User=after-hours-worker
+Group=after-hours-worker
+WorkingDirectory=/opt/after-hours/worker-current
+Environment=HOME=/var/lib/after-hours-worker
+Environment=PATH=/opt/after-hours/toolchains/node-v24.7.0-linux-x64/bin:/usr/bin:/bin
+Environment=ARCADE_WORKER_STATE=/var/lib/after-hours-worker/state
+Environment=ARCADE_CODEX_PATH=/opt/after-hours/toolchains/codex/node_modules/.bin/codex
+ExecStart=/opt/after-hours/toolchains/node-v24.7.0-linux-x64/bin/node /opt/after-hours/worker-current/agent/arcade-supervisor.mjs
+Restart=always
+RestartSec=10
+TimeoutStopSec=30
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/after-hours-worker
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=2G
+CPUQuota=150%
+TasksMax=1024
+[Install]
+WantedBy=multi-user.target
