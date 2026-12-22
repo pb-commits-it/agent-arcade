@@ -139,8 +139,8 @@ class ResidentTests(unittest.TestCase):
                 before = c.get("/api/frame").content
                 choice = {
                     **leases["moss"],
-                    "request_id": "choose-big2small",
-                    "game_id": "big2small",
+                    "request_id": "choose-flooder",
+                    "game_id": "flooder",
                 }
                 self.assertEqual(
                     c.post(
@@ -155,7 +155,7 @@ class ResidentTests(unittest.TestCase):
                 )
                 chosen = c.post("/control/choose_game", json=choice, headers=h["moss"])
                 self.assertEqual(chosen.status_code, 200)
-                self.assertEqual(c.get("/api/state").json()["game_id"], "big2small")
+                self.assertEqual(c.get("/api/state").json()["game_id"], "flooder")
                 self.assertEqual(
                     c.post(
                         "/control/choose_game", json=choice, headers=h["moss"]
@@ -187,7 +187,7 @@ class ResidentTests(unittest.TestCase):
                     headers=h["moss"],
                 )
             with TestClient(create_app(root)) as c:
-                self.assertEqual(c.get("/api/state").json()["game_id"], "big2small")
+                self.assertEqual(c.get("/api/state").json()["game_id"], "flooder")
                 self.assertEqual(
                     c.get("/api/state?resident=june").json()["world"]["location"],
                     "lounge",

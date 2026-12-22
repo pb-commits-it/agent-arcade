@@ -1,0 +1,37 @@
+Title: Libbet and the Magic Floor
+Game ID: libbet
+ROM File: assets/libbet.gb
+Bytes: 32768
+SHA-256: 079d161bf2bff4f3baec01339b4f6f02ff6f966c69456885a165b97aac11fa12
+License: Zlib
+Credits: Damian Yerrick; original Magic Floor concept by Martin Korth
+Upstream Source: https://github.com/pinobatch/libbet/tree/1232e71dc1ac852786ad9825316e19d2b341bc4a
+Binary Provenance: https://raw.githubusercontent.com/gbdev/database/434b8d35af69d6bf8184fe1bc9a4c41294c8ad42/entries/libbet/libbet.gb
+Modification Status: Unmodified homebrew ROM binary.
+========================================================================
+
+Copyright 2002, 2012 Martin Korth
+Copyright 2018, 2024 Damian Yerrick
+
+The zlib License
+================
+
+Copyright (c) 2018 Damian Yerrick
+
+This software is provided 'as-is', without any express or implied warranty. In
+no event will the authors be held liable for any damages arising from the use of
+this software.
+
+Permission is granted to anyone to use this software for any purpose, including
+commercial applications, and to alter it and redistribute it freely, subject to
+the following restrictions:
+
+1.  The origin of this software must not be misrepresented; you must not claim
+    that you wrote the original software. If you use this software in a product,
+    an acknowledgment in the product documentation would be appreciated but is
+    not required.
+
+2.  Altered source versions must be plainly marked as such, and must not be
+    misrepresented as being the original software.
+
+3.  This notice may not be removed or altered from any source distribution.

@@ -1,0 +1,32 @@
+Title: 2048 GB
+Game ID: 2048
+ROM File: assets/2048.gb
+Bytes: 32768
+SHA-256: 3ea2376b15b34bd26b10e6b31d2753bf8b086098dbdb5ee84d9c0f03d66d3d7f
+License: Zlib
+Credits: Sanqui; tile graphics by beware
+Upstream Source: https://github.com/Sanqui/2048-gb/tree/e44f94f898c1e0de7caa1160c82c0da36ff5eb05
+Binary Provenance: https://sanqui.rustedlogic.net/etc/2048.gb
+Modification Status: Unmodified homebrew ROM binary.
+========================================================================
+
+Copyright (c) 2014 "Sanqui"
+
+This software is provided 'as-is', without any express or implied
+warranty. In no event will the authors be held liable for any damages
+arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+
+   1. The origin of this software must not be misrepresented; you must not
+   claim that you wrote the original software. If you use this software
+   in a product, an acknowledgment in the product documentation would be
+   appreciated but is not required.
+
+   2. Altered source versions must be plainly marked as such, and must not be
+   misrepresented as being the original software.
+
+   3. This notice may not be removed or altered from any source
+   distribution.

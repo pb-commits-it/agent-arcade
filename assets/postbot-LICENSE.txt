@@ -1,0 +1,33 @@
+Title: PostBot
+Game ID: postbot
+ROM File: assets/postbot.gb
+Bytes: 65536
+SHA-256: 65824d3d7df8003f19923b38055a0660c20542cc363894091da661d9d49d13ad
+License: MIT
+Credits: Tobias Rojahn
+Upstream Source: https://github.com/MasterIV/PostBot/tree/5e9316ae37761171870fd6350b55725b83d59e6c
+Binary Provenance: https://raw.githubusercontent.com/gbdev/database/434b8d35af69d6bf8184fe1bc9a4c41294c8ad42/entries/postbot/PostBot.gb
+Modification Status: Unmodified homebrew ROM binary.
+========================================================================
+
+MIT License
+
+Copyright (c) 2018 Tobias Rojahn
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
