@@ -591,4 +591,28 @@ def create_app(state_dir=None, rom=None, continuous=False):
     return app
 
 
-app = create_app(continuous=True)
+def create_production_app():
+    return create_app(continuous=True)
+
+
+class _LazyASGIApp:
+    """Defer .state/ token creation and ROM verification until ASGI startup."""
+
+    def __init__(self, factory):
+        self._factory = factory
+        self._app = None
+        self._lock = threading.Lock()
+
+    def _resolve(self):
+        if self._app is None:
+            with self._lock:
+                if self._app is None:
+                    self._app = self._factory()
+        return self._app
+
+    async def __call__(self, scope, receive, send):
+        target = self._resolve()
+        await target(scope, receive, send)
+
+
+app = _LazyASGIApp(create_production_app)

@@ -1,7 +1,29 @@
-import tempfile, unittest
+import subprocess, sys, tempfile, unittest
 from pathlib import Path
 from fastapi.testclient import TestClient
 from arcade.server import create_app
+
+
+class ImportSafetyTests(unittest.TestCase):
+    def test_importing_server_module_has_zero_filesystem_side_effects(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sentinel_state = Path(tmp) / "uninitialized-state"
+            proc = subprocess.run(
+                [sys.executable, "-c", "import arcade.server; assert callable(arcade.server.app)"],
+                cwd=Path(__file__).resolve().parents[1],
+                env={
+                    "PATH": "/usr/bin:/bin",
+                    "ARCADE_STATE": str(sentinel_state),
+                    "PYTHONDONTWRITEBYTECODE": "1",
+                },
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertFalse(
+                sentinel_state.exists(),
+                "Importing arcade.server must not create or mutate ARCADE_STATE",
+            )
 
 
 class GatewayTests(unittest.TestCase):

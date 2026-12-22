@@ -11,7 +11,7 @@ Environment=ARCADE_MODE=public-experiment
 Environment=SDL_VIDEODRIVER=dummy
 Environment=SDL_AUDIODRIVER=dummy
 Environment=PYTHONDONTWRITEBYTECODE=1
-ExecStart=/opt/after-hours/current/.venv/bin/python -m uvicorn arcade.server:app --host 127.0.0.1 --port 8790 --no-access-log --no-proxy-headers
+ExecStart=/opt/after-hours/current/.venv/bin/python -m uvicorn arcade.server:create_production_app --factory --host 127.0.0.1 --port 8790 --no-access-log --no-proxy-headers
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=25
