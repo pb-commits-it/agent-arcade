@@ -1,6 +1,6 @@
 """Credential-free public edge. Fixed routes; private control is never proxied."""
 from __future__ import annotations
-import asyncio, contextlib, hashlib, hmac, os, secrets, time, json
+import asyncio, contextlib, hashlib, hmac, os, time, json
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from pathlib import Path

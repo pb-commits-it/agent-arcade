@@ -1,4 +1,4 @@
-import base64, json, struct, tempfile, threading, time, unittest
+import json, struct, tempfile, threading, time, unittest
 from pathlib import Path
 from unittest.mock import patch
 from arcade.engine import Engine

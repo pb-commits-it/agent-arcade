@@ -41,7 +41,13 @@ try {
         name: "manager",
         command: process.execPath,
         args: [path.join(ROOT, "agent/manager-tools.mjs")],
-        env: [{ name: "ARCADE_MANAGER_TOKEN", value: token }],
+        env: [
+          { name: "ARCADE_MANAGER_TOKEN", value: token },
+          {
+            name: "ARCADE_URL",
+            value: process.env.ARCADE_URL || "http://127.0.0.1:8790",
+          },
+        ],
       },
     ],
     onUpdate: async ({ update }) => {

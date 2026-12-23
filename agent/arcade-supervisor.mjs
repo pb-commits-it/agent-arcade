@@ -4,6 +4,13 @@ import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { ROOT, STATE } from "./runtime.mjs";
+const origin = process.env.ARCADE_URL || "http://127.0.0.1:8790";
+if (new URL(origin).hostname !== "127.0.0.1")
+  throw new Error("Local gateway required.");
+const pollMs = Math.max(
+  200,
+  Math.min(60000, Number(process.env.ARCADE_SUPERVISOR_POLL_MS || 10000)),
+);
 const owner = randomUUID();
 const token = (
   await readFile(path.join(STATE, "manager-token"), "utf8")
@@ -13,7 +20,7 @@ const children = new Map(),
   failures = new Map();
 let stopped = false;
 async function post(route, body = {}) {
-  const response = await fetch("http://127.0.0.1:8790" + route, {
+  const response = await fetch(origin + route, {
     method: "POST",
     headers: {
       Authorization: "Bearer " + token,
@@ -134,7 +141,7 @@ try {
       // Fail closed. Existing worker cleanup or lease expiry pauses each emulator.
       for (const child of children.values()) child.kill("SIGTERM");
     }
-    await new Promise((resolve) => setTimeout(resolve, 10000));
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
 } catch (error) {
   log("supervisor_stopped", { reason: error.message });

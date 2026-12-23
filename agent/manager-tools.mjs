@@ -1,5 +1,7 @@
 import readline from "node:readline";
-const origin = "http://127.0.0.1:8790";
+const origin = process.env.ARCADE_URL || "http://127.0.0.1:8790";
+if (new URL(origin).hostname !== "127.0.0.1")
+  throw new Error("Local gateway required.");
 const tools = [
   {
     name: "set_resident_mode",

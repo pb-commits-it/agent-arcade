@@ -41,14 +41,16 @@ export async function openRuntime({
   const workspace = path.join(privateRoot, role);
   await mkdir(taskHome, { recursive: true, mode: 0o700 });
   await mkdir(workspace, { recursive: true, mode: 0o700 });
-  // Separate agent config/session history. Reuse the authorized local login without printing it.
-  try {
-    await access(path.join(taskHome, "auth.json"));
-  } catch {
-    await symlink(
-      path.join(homedir(), ".codex", "auth.json"),
-      path.join(taskHome, "auth.json"),
-    );
+  // Separate agent config/session history. Never touch ~/.codex/auth.json when ARCADE_MOCK_AUTH=1.
+  if (process.env.ARCADE_MOCK_AUTH !== "1") {
+    try {
+      await access(path.join(taskHome, "auth.json"));
+    } catch {
+      await symlink(
+        path.join(homedir(), ".codex", "auth.json"),
+        path.join(taskHome, "auth.json"),
+      );
+    }
   }
   const config = {
     model,
@@ -99,15 +101,23 @@ export async function openRuntime({
     NO_BROWSER: "1",
     TOKIO_WORKER_THREADS: "2",
     RAYON_NUM_THREADS: "2",
+    ...(process.env.NODE_PATH ? { NODE_PATH: process.env.NODE_PATH } : {}),
+    ...(process.env.ARCADE_MOCK_AUTH
+      ? { ARCADE_MOCK_AUTH: process.env.ARCADE_MOCK_AUTH }
+      : {}),
+    ...(process.env.ARCADE_MOCK_SCENARIO
+      ? { ARCADE_MOCK_SCENARIO: process.env.ARCADE_MOCK_SCENARIO }
+      : {}),
   };
+  const acpEntry =
+    process.env.ARCADE_ACP_ENTRY ||
+    path.join(
+      ROOT,
+      "node_modules/@agentclientprotocol/codex-acp/dist/index.js",
+    );
   const child = spawn(
     process.execPath,
-    [
-      path.join(
-        ROOT,
-        "node_modules/@agentclientprotocol/codex-acp/dist/index.js",
-      ),
-    ],
+    [acpEntry],
     { cwd: workspace, env, stdio: ["pipe", "pipe", "pipe"], detached: true },
   );
   let stderr = "";
