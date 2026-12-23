@@ -4,7 +4,7 @@
   "sha256": "0a0e8018dbbc8d7f8cd99f05e7cdc7b4cc9e358ecfe9377ebfb2291a84c6e310",
   "bytes": 262144,
   "source_url": "https://raw.githubusercontent.com/gbdev/database/434b8d35af69d6bf8184fe1bc9a4c41294c8ad42/entries/tobutobugirldeluxe/tobudx.gb",
-  "upstream": "https://github.com/SimonLarsen/tobutobugirl-dx/tree/a3ce6df9e48fa85be296f6b497c109358ad66213",
+  "upstream": "https://github.com/SimonLarsen/tobutobugirl-dx/tree/4985d4d282aa43229f250ffa3b0d86998ebd55d3",
   "purpose": "permissive open-source homebrew for local integration",
   "id": "tobu-tobu-girl-deluxe"
 }

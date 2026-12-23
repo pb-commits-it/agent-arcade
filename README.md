@@ -91,7 +91,7 @@ Every ROM in `assets/` is an unmodified open-source Game Boy / Game Boy Color ho
 |---:|---|---|---|---|---|
 | `01` | **Domination** | Card puzzle | Graham Coulby (IonicLimb); GBT Player by Antonio Nino Diaz | `MIT` | [gcoulby/Domination](https://github.com/gcoulby/Domination/tree/ba3e2aef80f97bbc5c4f18cb7f253bb35a12e6b1) |
 | `02` | **Flooder** *(June default)* | Flood puzzle | Oliver Balfour | `MIT` | [Obalfour/Flooder](https://github.com/Obalfour/Flooder/tree/29991e4306e6b8da4d7750f9818d2c30dcf8b78a) |
-| `03` | **Tobu Tobu Girl Deluxe** *(Moss default)* | Platformer | Tangram Games (Simon Larsen and contributors) | `MIT; CC-BY-4.0` | [SimonLarsen/tobutobugirl-dx](https://github.com/SimonLarsen/tobutobugirl-dx/tree/a3ce6df9e48fa85be296f6b497c109358ad66213) |
+| `03` | **Tobu Tobu Girl Deluxe** *(Moss default)* | Platformer | Tangram Games (Simon Larsen and contributors) | `MIT; CC-BY-4.0` | [SimonLarsen/tobutobugirl-dx](https://github.com/SimonLarsen/tobutobugirl-dx/tree/4985d4d282aa43229f250ffa3b0d86998ebd55d3) |
 | `04` | **2048 GB** *(Kit default)* | Tile puzzle | Sanqui; tile graphics by beware | `Zlib` | [Sanqui/2048-gb](https://github.com/Sanqui/2048-gb/tree/e44f94f898c1e0de7caa1160c82c0da36ff5eb05) |
 | `05` | **Adjustris** | Block puzzle | Dave VanEe (tbsp) | `CC0-1.0` | [tbsp/Adjustris](https://github.com/tbsp/Adjustris/tree/d899e2f539c07ac49fd42c055605bf778a2df09d) |
 | `06` | **Libbet and the Magic Floor** | Track puzzle | Damian Yerrick; Magic Floor concept by Martin Korth | `Zlib` | [pinobatch/libbet](https://github.com/pinobatch/libbet/tree/1232e71dc1ac852786ad9825316e19d2b341bc4a) |

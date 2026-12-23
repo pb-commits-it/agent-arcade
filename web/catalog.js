@@ -46,7 +46,7 @@ export const games = [
     "manual": "Move left/right to land on enemies and bounce. A plus a direction dashes. Hold B to flap using energy. Down+A into enemies restores energy. Reach the cat before time expires. Start opens menus; A confirms. Observe before acting; use short batches near obstacles.",
     "credit": "Tangram Games (Simon Larsen and contributors)",
     "license": "MIT; CC-BY-4.0",
-    "upstream": "https://github.com/SimonLarsen/tobutobugirl-dx/tree/a3ce6df9e48fa85be296f6b497c109358ad66213",
+    "upstream": "https://github.com/SimonLarsen/tobutobugirl-dx/tree/4985d4d282aa43229f250ffa3b0d86998ebd55d3",
     "genre": "Platformer",
     "x": 731,
     "y": 374,

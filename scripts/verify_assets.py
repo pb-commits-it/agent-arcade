@@ -3,10 +3,12 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import struct
 import sys
+import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -24,7 +26,24 @@ def check_png_160x144(path: Path) -> None:
         raise ValueError(f"{path}: expected 160x144 PNG, got {width}x{height}")
 
 
+def verify_url_reachable(url: str, gid: str, key: str) -> None:
+    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "after-hours-verify/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            if resp.status != 200:
+                raise ValueError(f"{gid}: {key} returned HTTP {resp.status}: {url}")
+    except Exception:
+        req_get = urllib.request.Request(url, headers={"User-Agent": "after-hours-verify/1.0"})
+        with urllib.request.urlopen(req_get, timeout=20) as resp:
+            if resp.status != 200:
+                raise ValueError(f"{gid}: {key} returned HTTP {resp.status}: {url}")
+
+
 def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--network", action="store_true", help="Verify HTTP 200 reachability of all upstream and binary URLs")
+    args = parser.parse_args()
+
     library_path = ROOT / "assets/library.json"
     entries = json.loads(library_path.read_text("utf-8"))
     if len(entries) != 15:
@@ -34,6 +53,7 @@ def main() -> int:
     expected_roms: set[str] = set()
     notices_doc = (ROOT / "THIRD_PARTY_NOTICES.md").read_text("utf-8")
     web_notices = (ROOT / "web/game-notices.txt").read_text("utf-8")
+    catalog_js = (ROOT / "web/catalog.js").read_text("utf-8")
 
     for entry in entries:
         gid = entry["id"]
@@ -52,6 +72,8 @@ def main() -> int:
             parsed = urlsplit(url)
             if parsed.scheme != "https" or not parsed.netloc or "//" in parsed.path:
                 raise ValueError(f"{gid}: malformed {url_key}: {url}")
+            if args.network:
+                verify_url_reachable(url, gid, url_key)
 
         rom_name = entry["rom_file"]
         expected_roms.add(rom_name)
@@ -67,12 +89,13 @@ def main() -> int:
         if not sidecar.is_file():
             raise FileNotFoundError(f"{gid}: missing sidecar license {sidecar}")
         sidecar_txt = sidecar.read_text("utf-8")
-        if digest not in sidecar_txt or "Unmodified homebrew ROM binary" not in sidecar_txt:
-            raise ValueError(f"{gid}: sidecar license missing SHA-256 or unmodified notice")
+        upstream = entry["upstream"]
+        if digest not in sidecar_txt or upstream not in sidecar_txt or "Unmodified homebrew ROM binary" not in sidecar_txt:
+            raise ValueError(f"{gid}: sidecar license missing SHA-256, upstream URL, or unmodified notice")
         if lic == "MIT; CC-BY-4.0" and "https://creativecommons.org/licenses/by/4.0/" not in sidecar_txt:
             raise ValueError(f"{gid}: CC BY 4.0 sidecar missing canonical license link")
-        if digest[:16] not in notices_doc or digest not in web_notices:
-            raise ValueError(f"{gid}: checksum missing from THIRD_PARTY_NOTICES.md or web/game-notices.txt")
+        if digest[:16] not in notices_doc or upstream not in notices_doc or digest not in web_notices or upstream not in catalog_js:
+            raise ValueError(f"{gid}: checksum or upstream URL out of sync across notices/catalog")
 
         preview = ROOT / "web/games" / f"{gid}.png"
         if not preview.is_file():
@@ -98,7 +121,8 @@ def main() -> int:
         if res["game_id"] not in seen_ids:
             raise ValueError(f"Resident {res['id']} references uninstalled game {res['game_id']}")
 
-    print(f"Verified {len(entries)} permissive homebrew ROMs, sidecar licenses, previews, and SVG floorplan.")
+    mode = " (including live HTTP 200 checks)" if args.network else ""
+    print(f"Verified {len(entries)} permissive homebrew ROMs, sidecar licenses, previews, and SVG floorplan{mode}.")
     return 0
 
 
