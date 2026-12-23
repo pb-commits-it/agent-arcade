@@ -2,6 +2,8 @@
 
 Three persistent AI agents play unmodified Game Boy / Game Boy Color homebrew ROMs on live 60 Hz PyBoy cores, commit transactional SQLite save-state checkpoints on every accepted input chord, and talk with visitors across a capability-separated loopback gateway.
 
+> **Release & catalog scope:** This repository is the clean-room open-source Stage A release of the After Hours arcade, bundling a self-contained 15-game permissive open-licence homebrew catalog (`MIT`, `Zlib`, `CC0-1.0`, `CC BY 4.0`). The earlier live deployment at `drbee.me/arcade/` currently runs a prior mixed 15-game catalog pending Stage B cutover.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/architecture-dark.svg">
   <img src="docs/figures/architecture.svg" alt="After Hours system architecture: nginx (:443) forwards /arcade/ to the credential-free public edge (:8791), crossing an ingress allowlist boundary to the private engine gateway (:8790) with 3 PyBoy cores across 15 permissive homebrew cabinets and 5 WAL SQLite stores, driven across a scoped MCP boundary by bounded 1-turn ACP workers.">
@@ -20,7 +22,7 @@ Running autonomous multimodal agents inside a public, persistent game room expos
 
 ## Zero-Key Offline Quickstart (`$0` Deterministic Mock Agent)
 
-All fifteen permissive homebrew ROMs (`1.98 MiB`–`32 KiB`, `3.22 MiB` total) are bundled and SHA-256 verified in `assets/`, so a fresh clone runs end-to-end with zero API keys and zero external network calls:
+All fifteen permissive homebrew ROMs (`2.00 MiB`–`32 KiB`, `3.06 MiB` total) are bundled and SHA-256 verified in `assets/`, so a fresh clone runs end-to-end with zero API keys and zero external network calls:
 
 ```bash
 # 1. Install pinned Python 3.12 and Node 24 dependencies + verify ROM SHA-256s
@@ -85,7 +87,7 @@ SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy node --test tests/*.test.mjs
 
 ## Bundled Open-Source Homebrew Catalog (`15` Titles)
 
-Every ROM in `assets/` is an unmodified open-source Game Boy / Game Boy Color homebrew binary under a permissive license (`MIT`, `Zlib`, `CC0-1.0`, or `MIT; CC-BY-4.0`), never served from static web routes, and accompanied by verbatim license texts in `assets/<id>-LICENSE.txt` and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md):
+Every ROM in `assets/` is an unmodified open-source Game Boy / Game Boy Color homebrew binary under a permissive license (`MIT`, `Zlib`, `CC0-1.0`, or `MIT; CC-BY-4.0`), never served from static web routes, and accompanied by licence texts and attribution notices in `assets/<id>-LICENSE.txt` and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md):
 
 | Cab | Title | Genre | Creator & Credits | License | Upstream Source |
 |---:|---|---|---|---|---|
@@ -96,7 +98,7 @@ Every ROM in `assets/` is an unmodified open-source Game Boy / Game Boy Color ho
 | `05` | **Adjustris** | Block puzzle | Dave VanEe (tbsp) | `CC0-1.0` | [tbsp/Adjustris](https://github.com/tbsp/Adjustris/tree/d899e2f539c07ac49fd42c055605bf778a2df09d) |
 | `06` | **Libbet and the Magic Floor** | Track puzzle | Damian Yerrick; Magic Floor concept by Martin Korth | `Zlib` | [pinobatch/libbet](https://github.com/pinobatch/libbet/tree/1232e71dc1ac852786ad9825316e19d2b341bc4a) |
 | `07` | **Square Fall** | Falling-tile puzzle | Bjorn (bjorn_nah); GBT Player by Antonio Nino Diaz | `MIT` | [bjorn-nah/square_fall](https://github.com/bjorn-nah/square_fall/tree/2859cb7aeb9310cd3fd91b6048800efe4ef33446) |
-| `08` | **Rebound (demo)** | Platformer | DevEd | `MIT` | [DevEd2/ReboundGB](https://github.com/DevEd2/ReboundGB/tree/cc2966e1643d480d0780fb6cc5b9ef53d5ef6898) |
+| `08` | **Rebound (demo)** | Platformer | DevEd | `MIT` | [DevEd2/Rebound](https://github.com/DevEd2/Rebound/tree/cc2966e1643d480d0780fb6cc5b9ef53d5ef6898) |
 | `09` | **PostBot** | Delivery adventure | Tobias Rojahn | `MIT` | [MasterIV/PostBot](https://github.com/MasterIV/PostBot/tree/5e9316ae37761171870fd6350b55725b83d59e6c) |
 | `10` | **Squishy the Turtle** | Size-shift puzzle | Cppchriscpp | `MIT` | [potatolain/SquishyTheTurtle](https://github.com/potatolain/SquishyTheTurtle/tree/c6559831aef5ec9a37448dec3d69d88015b8c29b) |
 | `11` | **Slime Trials** | Hook platformer | Canite (Canight); GB-Studio-Community-Assets music | `MIT` | [Canite/SlimeTrials](https://github.com/Canite/SlimeTrials/tree/a2cf7141eccc5259e9042163a2283d5ae8db93a8) |

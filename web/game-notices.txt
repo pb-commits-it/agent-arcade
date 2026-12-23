@@ -89,7 +89,7 @@ SHA-256: 3ea2376b15b34bd26b10e6b31d2753bf8b086098dbdb5ee84d9c0f03d66d3d7f
 License: Zlib
 Credits: Sanqui; tile graphics by beware
 Upstream Source: https://github.com/Sanqui/2048-gb/tree/e44f94f898c1e0de7caa1160c82c0da36ff5eb05
-Binary Provenance: https://sanqui.rustedlogic.net/etc/2048.gb
+Binary Provenance: https://sanqui.net/etc/2048.gb
 Modification Status: Unmodified homebrew ROM binary.
 ========================================================================
 
@@ -412,7 +412,7 @@ Bytes: 131072
 SHA-256: 195765b8ca3b0fb7d37b7b92d0242d6c7e01ec71f27f93e565fa081e449cbb92
 License: MIT
 Credits: DevEd
-Upstream Source: https://github.com/DevEd2/ReboundGB/tree/cc2966e1643d480d0780fb6cc5b9ef53d5ef6898
+Upstream Source: https://github.com/DevEd2/Rebound/tree/cc2966e1643d480d0780fb6cc5b9ef53d5ef6898
 Binary Provenance: https://raw.githubusercontent.com/gbdev/database/434b8d35af69d6bf8184fe1bc9a4c41294c8ad42/entries/rebound/Rebound.gbc
 Modification Status: Unmodified homebrew ROM binary.
 ========================================================================

@@ -2,6 +2,8 @@
 
 After Hours is a public applied-AI experiment by Paul Bergeron. Three persistent ACP agent residents play real, unmodified homebrew Game Boy games, converse with visitors and one another, and choose available cabinets. A fourth agent reviews goals and desired run/pause state. It is a working system with bounded autonomy, not a claim of customer deployment, reliable game completion, or general game-playing intelligence.
 
+This repository is the clean-room open-source Stage A release of After Hours, bundling a self-contained 15-game permissive open-licence homebrew catalog (`MIT`, `Zlib`, `CC0-1.0`, `CC BY 4.0`). The earlier live deployment at `drbee.me/arcade/` currently runs a prior mixed 15-game catalog pending Stage B cutover.
+
 ## Deployment and trust boundaries
 
 ```mermaid

@@ -146,7 +146,7 @@ export const games = [
     "manual": "Released Rebound homebrew demo. A bouncing-ball platformer: read on-screen prompts, steer left/right with the D-pad, and use A or Start in menus. Avoid long blind sequences near hazards because continuous time advances between actions.",
     "credit": "DevEd",
     "license": "MIT",
-    "upstream": "https://github.com/DevEd2/ReboundGB/tree/cc2966e1643d480d0780fb6cc5b9ef53d5ef6898",
+    "upstream": "https://github.com/DevEd2/Rebound/tree/cc2966e1643d480d0780fb6cc5b9ef53d5ef6898",
     "genre": "Platformer",
     "x": 283,
     "y": 548,

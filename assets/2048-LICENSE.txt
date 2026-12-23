@@ -6,7 +6,7 @@ SHA-256: 3ea2376b15b34bd26b10e6b31d2753bf8b086098dbdb5ee84d9c0f03d66d3d7f
 License: Zlib
 Credits: Sanqui; tile graphics by beware
 Upstream Source: https://github.com/Sanqui/2048-gb/tree/e44f94f898c1e0de7caa1160c82c0da36ff5eb05
-Binary Provenance: https://sanqui.rustedlogic.net/etc/2048.gb
+Binary Provenance: https://sanqui.net/etc/2048.gb
 Modification Status: Unmodified homebrew ROM binary.
 ========================================================================
 

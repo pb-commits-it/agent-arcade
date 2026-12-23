@@ -2,7 +2,7 @@
 
 After Hours source code, schemas, SVG diagrams, and documentation are licensed under the MIT License (`LICENSE`, Copyright (c) 2026 Paul E. Bergeron).
 
-All fifteen Game Boy / Game Boy Color ROMs bundled in `assets/` are unmodified, open-source homebrew binaries redistributed under permissive open licenses (`MIT`, `Zlib`, `CC0-1.0`, and `MIT; CC-BY-4.0`). Zero commercial, proprietary, copyleft (`GPL`/`LGPL`/`AGPL`), or ShareAlike (`CC BY-SA`) game binaries are distributed in this repository. Each bundled ROM has a verbatim sidecar license file at `assets/<id>-LICENSE.txt` and is verified by SHA-256 in `scripts/verify_assets.py` and `arcade/library.py`.
+All fifteen Game Boy / Game Boy Color ROMs bundled in `assets/` are unmodified, open-source homebrew binaries redistributed under permissive open licenses (`MIT`, `Zlib`, `CC0-1.0`, and `MIT; CC-BY-4.0`). Zero commercial, proprietary, copyleft (`GPL`/`LGPL`/`AGPL`), or ShareAlike (`CC BY-SA`) game binaries are distributed in this repository. Each bundled ROM is accompanied by licence texts and attribution notices at `assets/<id>-LICENSE.txt` and is verified by SHA-256 in `scripts/verify_assets.py` and `arcade/library.py`.
 
 ## 1. Bundled Homebrew Game Boy / Game Boy Color ROMs
 
@@ -15,7 +15,7 @@ All fifteen Game Boy / Game Boy Color ROMs bundled in `assets/` are unmodified, 
 | 05 | `adjustris` | Adjustris | Dave VanEe (tbsp) | `CC0-1.0` | `adjustris.gb` (`32,768`) | `47f1fa0b5d0ee47f` | [tbsp/Adjustris](https://github.com/tbsp/Adjustris/tree/d899e2f539c07ac49fd42c055605bf778a2df09d) · `assets/adjustris-LICENSE.txt` |
 | 06 | `libbet` | Libbet and the Magic Floor | Damian Yerrick; original Magic Floor concept by Martin Korth | `Zlib` | `libbet.gb` (`32,768`) | `079d161bf2bff4f3` | [pinobatch/libbet](https://github.com/pinobatch/libbet/tree/1232e71dc1ac852786ad9825316e19d2b341bc4a) · `assets/libbet-LICENSE.txt` |
 | 07 | `square-fall` | Square Fall | Bjorn (bjorn_nah); GBT Player by Antonio Nino Diaz | `MIT` | `square-fall.gb` (`32,768`) | `d16024a37bec3d7e` | [bjorn-nah/square_fall](https://github.com/bjorn-nah/square_fall/tree/2859cb7aeb9310cd3fd91b6048800efe4ef33446) · `assets/square-fall-LICENSE.txt` |
-| 08 | `rebound` | Rebound (demo) | DevEd | `MIT` | `rebound.gbc` (`131,072`) | `195765b8ca3b0fb7` | [DevEd2/ReboundGB](https://github.com/DevEd2/ReboundGB/tree/cc2966e1643d480d0780fb6cc5b9ef53d5ef6898) · `assets/rebound-LICENSE.txt` |
+| 08 | `rebound` | Rebound (demo) | DevEd | `MIT` | `rebound.gbc` (`131,072`) | `195765b8ca3b0fb7` | [DevEd2/Rebound](https://github.com/DevEd2/Rebound/tree/cc2966e1643d480d0780fb6cc5b9ef53d5ef6898) · `assets/rebound-LICENSE.txt` |
 | 09 | `postbot` | PostBot | Tobias Rojahn | `MIT` | `postbot.gb` (`65,536`) | `65824d3d7df8003f` | [MasterIV/PostBot](https://github.com/MasterIV/PostBot/tree/5e9316ae37761171870fd6350b55725b83d59e6c) · `assets/postbot-LICENSE.txt` |
 | 10 | `squishy-the-turtle` | Squishy the Turtle | Cppchriscpp | `MIT` | `squishy-the-turtle.gb` (`131,072`) | `ac1e2eff95cdcf71` | [potatolain/SquishyTheTurtle](https://github.com/potatolain/SquishyTheTurtle/tree/c6559831aef5ec9a37448dec3d69d88015b8c29b) · `assets/squishy-the-turtle-LICENSE.txt` |
 | 11 | `slime-trials` | Slime Trials | Canite (Canight); music from GB-Studio-Community-Assets (Beatscribe / Ember Bland) | `MIT` | `slime-trials.gb` (`65,536`) | `38879f865221131e` | [Canite/SlimeTrials](https://github.com/Canite/SlimeTrials/tree/a2cf7141eccc5259e9042163a2283d5ae8db93a8) · `assets/slime-trials-LICENSE.txt` |

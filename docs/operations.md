@@ -2,12 +2,12 @@
 
 ## Components
 
-- Public entry: `https://drbee.me/arcade/`; engineering case study: `/work/after-hours`.
+- Release scope: this repository is the clean-room open-source Stage A release of After Hours, bundling a self-contained 15-game permissive open-licence homebrew catalog (`MIT`, `Zlib`, `CC0-1.0`, `CC BY 4.0`); the earlier live deployment at `https://drbee.me/arcade/` (case study: `/work/after-hours`) currently runs a prior mixed 15-game catalog pending Stage B cutover.
 - Server source: `/opt/after-hours/current`, a symlink to a versioned release. Private state: `/var/lib/after-hours` managed by `systemd`.
 - `after-hours-engine.service`: loopback `127.0.0.1:8790`, three emulator cores, SQLite WAL state, private control routes.
 - `after-hours-public.service`: loopback `127.0.0.1:8791`, fixed public routes, latest-frame fanout; `nginx` exposes only `/arcade/` over HTTPS.
 - Worker: `after-hours-worker.service`, dedicated `after-hours-worker` account. Source: `/opt/after-hours/worker-current`; private state: `/var/lib/after-hours-worker/state`. Provider credentials remain private in the worker home. Node 24 is pinned under `/opt/after-hours/toolchains`.
-- Co-hosted services (`portfolio.service` and unrelated host units) are separate; never restart or reconfigure unrelated units during arcade maintenance.
+- Other services on the host are separate; never restart or reconfigure unrelated units during arcade maintenance.
 
 ## Routine checks
 
@@ -35,7 +35,7 @@ Visitor conversation retains up to 500 recent messages plus unresolved requests;
 
 `requirements.lock` pins the Python 3.12 development environment; `requirements-server.lock` pins the Ubuntu 22.04 Python 3.10 server environment (`numpy==2.2.6`). `package-lock.json` pins the ACP adapter and SDK. `deploy/` contains reviewable `systemd` and `nginx` templates; no credentials are stored in source control.
 
-Catalog updates are pinned by ROM SHA-256 with verbatim permissive licenses retained alongside `assets/library.json`. Run `scripts/build_catalog.py` and `scripts/verify_assets.py` after any catalog change.
+Catalog updates are pinned by ROM SHA-256 with licence texts and attribution notices retained alongside `assets/library.json`. Run `scripts/build_catalog.py` and `scripts/verify_assets.py` after any catalog change.
 
 ## Quiet and visited room scheduling
 

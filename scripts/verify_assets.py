@@ -8,6 +8,7 @@ import hashlib
 import json
 import struct
 import sys
+import urllib.error
 import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -15,6 +16,13 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED_LICENSES = {"MIT", "Zlib", "CC0-1.0", "MIT; CC-BY-4.0"}
 FORBIDDEN_LICENSE_TOKENS = ("gpl", "lgpl", "agpl", "by-sa", "by-nc", "by-nd", "proprietary")
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        raise urllib.error.HTTPError(
+            req.full_url, code, f"Unexpected HTTP {code} redirect to {newurl}", headers, fp
+        )
 
 
 def check_png_160x144(path: Path) -> None:
@@ -26,23 +34,30 @@ def check_png_160x144(path: Path) -> None:
         raise ValueError(f"{path}: expected 160x144 PNG, got {width}x{height}")
 
 
-def verify_url_reachable(url: str, gid: str, key: str) -> None:
+def verify_direct_200(opener: urllib.request.OpenerDirector, url: str, gid: str, key: str) -> None:
     req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "after-hours-verify/1.0"})
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        with opener.open(req, timeout=20) as resp:
             if resp.status != 200:
                 raise ValueError(f"{gid}: {key} returned HTTP {resp.status}: {url}")
-    except Exception:
+    except urllib.error.HTTPError as err:
+        if err.code in {301, 302, 303, 307, 308}:
+            raise ValueError(f"{gid}: {key} redirected ({err.code}): {url}") from err
         req_get = urllib.request.Request(url, headers={"User-Agent": "after-hours-verify/1.0"})
-        with urllib.request.urlopen(req_get, timeout=20) as resp:
+        with opener.open(req_get, timeout=20) as resp:
             if resp.status != 200:
                 raise ValueError(f"{gid}: {key} returned HTTP {resp.status}: {url}")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--network", action="store_true", help="Verify HTTP 200 reachability of all upstream and binary URLs")
+    parser.add_argument(
+        "--network",
+        action="store_true",
+        help="Verify direct HTTP 200 reachability (zero 301/302 redirects) of all upstream and binary URLs",
+    )
     args = parser.parse_args()
+    opener = urllib.request.build_opener(_NoRedirectHandler)
 
     library_path = ROOT / "assets/library.json"
     entries = json.loads(library_path.read_text("utf-8"))
@@ -52,6 +67,7 @@ def main() -> int:
     seen_ids: set[str] = set()
     expected_roms: set[str] = set()
     notices_doc = (ROOT / "THIRD_PARTY_NOTICES.md").read_text("utf-8")
+    readme_doc = (ROOT / "README.md").read_text("utf-8")
     web_notices = (ROOT / "web/game-notices.txt").read_text("utf-8")
     catalog_js = (ROOT / "web/catalog.js").read_text("utf-8")
 
@@ -73,7 +89,7 @@ def main() -> int:
             if parsed.scheme != "https" or not parsed.netloc or "//" in parsed.path:
                 raise ValueError(f"{gid}: malformed {url_key}: {url}")
             if args.network:
-                verify_url_reachable(url, gid, url_key)
+                verify_direct_200(opener, url, gid, url_key)
 
         rom_name = entry["rom_file"]
         expected_roms.add(rom_name)
@@ -94,8 +110,15 @@ def main() -> int:
             raise ValueError(f"{gid}: sidecar license missing SHA-256, upstream URL, or unmodified notice")
         if lic == "MIT; CC-BY-4.0" and "https://creativecommons.org/licenses/by/4.0/" not in sidecar_txt:
             raise ValueError(f"{gid}: CC BY 4.0 sidecar missing canonical license link")
-        if digest[:16] not in notices_doc or upstream not in notices_doc or digest not in web_notices or upstream not in catalog_js:
-            raise ValueError(f"{gid}: checksum or upstream URL out of sync across notices/catalog")
+        if (
+            digest[:16] not in notices_doc
+            or upstream not in notices_doc
+            or upstream not in readme_doc
+            or digest not in web_notices
+            or upstream not in web_notices
+            or upstream not in catalog_js
+        ):
+            raise ValueError(f"{gid}: checksum or upstream URL out of sync across README/notices/catalog")
 
         preview = ROOT / "web/games" / f"{gid}.png"
         if not preview.is_file():
@@ -121,8 +144,8 @@ def main() -> int:
         if res["game_id"] not in seen_ids:
             raise ValueError(f"Resident {res['id']} references uninstalled game {res['game_id']}")
 
-    mode = " (including live HTTP 200 checks)" if args.network else ""
-    print(f"Verified {len(entries)} permissive homebrew ROMs, sidecar licenses, previews, and SVG floorplan{mode}.")
+    mode = " (including direct HTTP 200 zero-redirect checks)" if args.network else ""
+    print(f"Verified {len(entries)} permissive homebrew ROMs, sidecar notices, previews, and SVG floorplan{mode}.")
     return 0
 
 
