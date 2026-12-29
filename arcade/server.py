@@ -80,7 +80,9 @@ class Speech(Lease):
 class Status(Lease):
     activity: Literal["playing", "waiting", "paused", "offline", "starting"]
     model: str = Field(max_length=80)
-    service_tier_requested: Literal["ultrafast"] | None = None
+    service_tier_requested: str | None = Field(
+        default=None, pattern=r"^[a-z0-9_-]{1,32}$"
+    )
     effort: Literal["low", "medium"]
     turns: int = Field(ge=0)
     session_resumed: bool = False

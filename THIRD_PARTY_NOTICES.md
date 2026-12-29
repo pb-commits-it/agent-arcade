@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-After Hours source code, schemas, SVG diagrams, and documentation are licensed under the MIT License (`LICENSE`, Copyright (c) 2026 Paul E. Bergeron).
+After Hours source code, schemas, SVG diagram markup, and documentation are licensed under the MIT License (`LICENSE`, Copyright (c) 2026 Paul E. Bergeron). Embedded SVG diagram fonts are licensed under the SIL Open Font License 1.1 as detailed in Section 3 below.
 
 All fifteen Game Boy / Game Boy Color ROMs bundled in `assets/` are unmodified, open-source homebrew binaries redistributed under permissive open licenses (`MIT`, `Zlib`, `CC0-1.0`, and `MIT; CC-BY-4.0`). Zero commercial, proprietary, copyleft (`GPL`/`LGPL`/`AGPL`), or ShareAlike (`CC BY-SA`) game binaries are distributed in this repository. Each bundled ROM is accompanied by licence texts and attribution notices at `assets/<id>-LICENSE.txt` and is verified by SHA-256 in `scripts/verify_assets.py` and `arcade/library.py`.
 
@@ -33,7 +33,119 @@ Two bundled games combine `MIT`-licensed code with `CC BY 4.0`-licensed creative
 - **Tobu Tobu Girl Deluxe (`assets/tobudx.gb`, SHA-256 `0a0e8018dbbc8d7f8cd99f05e7cdc7b4cc9e358ecfe9377ebfb2291a84c6e310`):** Source code Copyright (c) 2017 Tangram Games (`MIT`). Visual, text, sound, and music assets Copyright (c) Tangram Games / Simon Larsen and contributors (`CC BY 4.0`). Distributed unmodified; no changes were made to the ROM binary or its embedded assets.
 - **Dawn Will Come (`assets/dawn-will-come.gb`, SHA-256 `3a3b9881b5a3a3708e217efd73f443f6a97782d3b0d3a2086e1a00ac176e5e9f`):** Game code Copyright (c) 2021 eishiya and original GB Studio engine code Copyright (c) 2020 Chris Maltby (`MIT`). Artwork Copyright (c) H0lyhandgrenade and eishiya; music Copyright (c) Kezia Salmon (`CC BY 4.0`). Distributed unmodified; no changes were made to the ROM binary or its embedded assets.
 
-## 3. Runtime Dependencies (Installed via Lockfiles, Not Vendored)
+## 3. Embedded SVG Diagram Fonts (SIL Open Font License 1.1)
+
+The architecture diagrams (`docs/figures/architecture.svg` and `docs/figures/architecture-dark.svg`) embed six WOFF2 font files across three open-source typefaces via inline `data:font/woff2;base64` URIs so the diagrams render identically offline without external CDN requests (`web/art/arcade-floor.svg` embeds zero fonts). Both `IBM Plex Mono` binaries are unmodified official upstream release files from `@ibm/plex-mono@2.5.0` (`ibm-plex-mono.zip` SHA-256 `6d23f01257663d8cc49a0d64c22ced630b79e0e2a0ac08a0da86e9a38bbc481c`, full `1,207`-glyph tables with untouched OpenType `name` records). `Instrument Serif` and `Inter Tight` declare no Reserved Font Name in their upstream `OFL.txt` notices.
+
+| Family & Weight | Version / Release | Upstream Source | Copyright & RFN Notice | Bytes | WOFF2 SHA-256 |
+|---|---|---|---|---:|---|
+| `Instrument Serif` Regular (`400`, normal) | `1.000` | [Instrument/instrument-serif](https://github.com/Instrument/instrument-serif) | `Copyright 2022 The Instrument Serif Project Authors (https://github.com/Instrument/instrument-serif)` · No Reserved Font Name | `21,032` | `5eb09b5ac0e28b67c2f041c8ba6d244604ca0c0980d65912ab2d47fed84ddc31` |
+| `Inter Tight` Regular (`400`, normal) | `3.004` | [rsms/inter-tight](https://github.com/rsms/inter-tight) | `Copyright 2022 The Inter Project Authors (https://github.com/rsms/inter-tight)` · No Reserved Font Name | `22,016` | `6f32da94d4f26e98cb6ccd97034d306aa38945322c816f54a93c7d15dc0905b8` |
+| `Inter Tight` Medium (`500`, normal) | `3.004` | [rsms/inter-tight](https://github.com/rsms/inter-tight) | `Copyright 2022 The Inter Project Authors (https://github.com/rsms/inter-tight)` · No Reserved Font Name | `22,616` | `6c0019f88d5bc179f2c972998ed8c14e779254566da9081c5e29f364a0a0aeb6` |
+| `Inter Tight` SemiBold (`600`, normal) | `3.004` | [rsms/inter-tight](https://github.com/rsms/inter-tight) | `Copyright 2022 The Inter Project Authors (https://github.com/rsms/inter-tight)` · No Reserved Font Name | `22,660` | `db1a039d03ed646ef6a899f9ff92bf2f6fe382a49f1b0992066e85caf88b5be9` |
+| `IBM Plex Mono` Regular (`400`, normal, unmodified) | `2.005` (`@ibm/plex-mono@2.5.0`) | [IBM/plex (`@ibm/plex-mono@2.5.0`)](https://github.com/IBM/plex/releases/tag/%40ibm%2Fplex-mono%402.5.0) | `Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"` | `49,248` | `ba204497f16b6d334cee9d1e963a831b73e3a56e1d6300a8489d18df7214b350` |
+| `IBM Plex Mono` Medium (`500`, normal, unmodified) | `2.005` (`@ibm/plex-mono@2.5.0`) | [IBM/plex (`@ibm/plex-mono@2.5.0`)](https://github.com/IBM/plex/releases/tag/%40ibm%2Fplex-mono%402.5.0) | `Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"` | `50,400` | `33faf307fa6031fb4062276d7320a6d632de890cbb347576fd80cfa01077bc25` |
+
+### Verbatim SIL Open Font License, Version 1.1
+
+```text
+Copyright 2022 The Instrument Serif Project Authors (https://github.com/Instrument/instrument-serif)
+Copyright 2022 The Inter Project Authors (https://github.com/rsms/inter-tight)
+Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://scripts.sil.org/OFL
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded, 
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+```
+
+## 4. Runtime Dependencies (Installed via Lockfiles, Not Vendored)
 
 Runtime packages pinned in `requirements.lock`, `requirements-server.lock`, and `package-lock.json` are installed from public package registries at build/test time and are not vendored in this repository:
 

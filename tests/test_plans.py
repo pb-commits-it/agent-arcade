@@ -68,3 +68,31 @@ class InputPlanTests(unittest.TestCase):
             self.assertEqual(result["completed_steps"], 1)
             self.assertEqual(e.state()["seq"], 1)
             e.close()
+
+    def test_one_step_plan_valid_and_bounds_enforced(self):
+        with tempfile.TemporaryDirectory() as d:
+            e = Engine(Path(d), ROM)
+            epoch = e.claim("test")["epoch"]
+            e.begin_turn("test", epoch, 6)
+            one = e.act_sequence(
+                "test",
+                epoch,
+                "single-step-plan",
+                0,
+                [dict(buttons=["start"], frames=8)],
+            )
+            self.assertEqual(one["completed_steps"], 1)
+            self.assertFalse(one["interrupted"])
+            self.assertEqual(e.state()["seq"], 1)
+            with self.assertRaises(ValueError):
+                e.act_sequence("test", epoch, "zero-step-plan", 1, [])
+            with self.assertRaises(ValueError):
+                e.act_sequence(
+                    "test",
+                    epoch,
+                    "seven-step-plan",
+                    1,
+                    [dict(buttons=["a"], frames=2) for _ in range(7)],
+                )
+            e.close()
+

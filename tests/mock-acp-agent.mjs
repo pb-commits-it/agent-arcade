@@ -57,10 +57,14 @@ function openMcpClient(spec) {
   return client;
 }
 
-function makeConfigOptions(model = "gpt-5.6-sol", effort = "low") {
+function defaultMockModel() {
+  return (process.env.ARCADE_MODEL || "").trim() || "mock-arcade-model";
+}
+
+function makeConfigOptions(model = defaultMockModel(), effort = "low") {
   return [
     { id: "model", name: "Model", category: "model", type: "select", currentValue: model,
-      options: [{ value: "gpt-5.6-sol", name: "gpt-5.6-sol" }] },
+      options: [{ value: model, name: model }] },
     { id: "reasoning_effort", name: "Reasoning Effort", category: "thought_level", type: "select",
       currentValue: effort, options: [{ value: "low", name: "low" }, { value: "medium", name: "medium" }] },
   ];

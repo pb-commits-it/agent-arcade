@@ -157,6 +157,46 @@ class GatewayTests(unittest.TestCase):
         )
         self.assertTrue(self.client.get("/api/state").json()["controller_active"])
 
+    def test_status_accepts_parameterized_service_tier_and_rejects_invalid_slug(self):
+        claim = self.client.post(
+            "/control/claim", json={"owner": "tier-tester"}, headers=self.headers
+        ).json()
+        base = {
+            "owner": "tier-tester",
+            "epoch": claim["epoch"],
+            "activity": "playing",
+            "model": "mock-arcade-model",
+            "effort": "low",
+            "turns": 1,
+        }
+        self.assertEqual(
+            self.client.post(
+                "/control/status",
+                json={**base, "service_tier_requested": None},
+                headers=self.headers,
+            ).status_code,
+            200,
+        )
+        for tier in ("default", "flex", "priority"):
+            self.assertEqual(
+                self.client.post(
+                    "/control/status",
+                    json={**base, "service_tier_requested": tier},
+                    headers=self.headers,
+                ).status_code,
+                200,
+            )
+        for bad in ("", "BAD TIER", "../escape", "a" * 33):
+            self.assertEqual(
+                self.client.post(
+                    "/control/status",
+                    json={**base, "service_tier_requested": bad},
+                    headers=self.headers,
+                ).status_code,
+                422,
+            )
+
+
 
 if __name__ == "__main__":
     unittest.main()

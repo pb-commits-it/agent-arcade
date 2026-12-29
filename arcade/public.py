@@ -5,6 +5,7 @@ from collections import OrderedDict
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 import httpx
 from fastapi import FastAPI, Request, WebSocket, HTTPException
 from fastapi.responses import FileResponse, Response, RedirectResponse
@@ -36,8 +37,49 @@ class RateLimit:
         return True
 
 
-def create_public_app(upstream=UPSTREAM, transport=None, token=None, start_streams=True):
-    origin = os.environ.get('ARCADE_PUBLIC_ORIGIN', 'https://drbee.me').rstrip('/')
+def create_public_app(
+    upstream=UPSTREAM,
+    transport=None,
+    token=None,
+    start_streams=True,
+    public_origin=None,
+    trusted_hosts=None,
+):
+    raw_origin = (
+        os.environ.get('ARCADE_PUBLIC_ORIGIN', 'http://127.0.0.1:8791')
+        if public_origin is None
+        else public_origin
+    )
+    origin = raw_origin.strip().rstrip('/')
+    parsed = urlsplit(origin)
+    if (
+        parsed.scheme not in {'http', 'https'}
+        or not parsed.hostname
+        or parsed.path
+        or parsed.query
+        or parsed.fragment
+        or parsed.username
+        or parsed.password
+    ):
+        raise ValueError(
+            'ARCADE_PUBLIC_ORIGIN must be an http(s) origin without path, query, fragment, or userinfo'
+        )
+    raw_hosts = (
+        os.environ.get('ARCADE_TRUSTED_HOSTS', '')
+        if trusted_hosts is None
+        else trusted_hosts
+    )
+    if isinstance(raw_hosts, str):
+        extra_hosts = [item.strip() for item in raw_hosts.split(',') if item.strip()]
+    else:
+        extra_hosts = [str(item).strip() for item in raw_hosts if str(item).strip()]
+    allowed_hosts = []
+    for raw_host in ['127.0.0.1', 'localhost', 'testserver', parsed.hostname, *extra_hosts]:
+        host = raw_host.lower()
+        if '*' in host or '/' in host or any(ch.isspace() for ch in host):
+            raise ValueError('Wildcard or malformed host entries are not allowed in ARCADE_TRUSTED_HOSTS')
+        if host not in allowed_hosts:
+            allowed_hosts.append(host)
     credential_dir = os.environ.get('CREDENTIALS_DIRECTORY')
     default_token = str(Path(credential_dir) / 'ingress') if credential_dir else '/var/lib/after-hours/ingress-token'
     token_file = Path(os.environ.get('ARCADE_INGRESS_TOKEN', default_token))
@@ -77,7 +119,7 @@ def create_public_app(upstream=UPSTREAM, transport=None, token=None, start_strea
                 await asyncio.gather(*tasks, return_exceptions=True)
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=['drbee.me', '127.0.0.1', 'localhost', 'testserver'])
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
 
     def client_key(request):
         # A keyed, daily-changing address digest; no message bodies in application logs.

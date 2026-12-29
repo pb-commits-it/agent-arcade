@@ -6,6 +6,7 @@ Wants=after-hours-engine.service
 DynamicUser=yes
 WorkingDirectory=/opt/after-hours/current
 LoadCredential=ingress:/var/lib/after-hours/ingress-token
+# Set to your public HTTPS origin; host is auto-added to TrustedHostMiddleware.
 Environment=ARCADE_PUBLIC_ORIGIN=https://drbee.me
 Environment=PYTHONDONTWRITEBYTECODE=1
 ExecStart=/opt/after-hours/current/.venv/bin/python -m uvicorn arcade.public:create_public_app --factory --host 127.0.0.1 --port 8791 --no-access-log --proxy-headers --forwarded-allow-ips=127.0.0.1

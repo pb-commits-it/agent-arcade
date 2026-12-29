@@ -2,7 +2,7 @@
 
 ## Components
 
-- Release scope: this repository is the clean-room open-source Stage A release of After Hours, bundling a self-contained 15-game permissive open-licence homebrew catalog (`MIT`, `Zlib`, `CC0-1.0`, `CC BY 4.0`); the earlier live deployment at `https://drbee.me/arcade/` (case study: `/work/after-hours`) currently runs a prior mixed 15-game catalog pending Stage B cutover.
+- Catalog scope: self-contained 15-game permissive open-licence homebrew catalog (`MIT`, `Zlib`, `CC0-1.0`, `CC BY 4.0`), pinned by SHA-256 in `assets/library.json` and verified via `scripts/verify_assets.py`.
 - Server source: `/opt/after-hours/current`, a symlink to a versioned release. Private state: `/var/lib/after-hours` managed by `systemd`.
 - `after-hours-engine.service`: loopback `127.0.0.1:8790`, three emulator cores, SQLite WAL state, private control routes.
 - `after-hours-public.service`: loopback `127.0.0.1:8791`, fixed public routes, latest-frame fanout; `nginx` exposes only `/arcade/` over HTTPS.
@@ -40,3 +40,14 @@ Catalog updates are pinned by ROM SHA-256 with licence texts and attribution not
 ## Quiet and visited room scheduling
 
 The engine owns durable launch eligibility (`ARCADE_QUIET_SECONDS=1800`, `ARCADE_ACTIVE_SECONDS=120`, `ARCADE_REVIEW_SECONDS=3600`, `ARCADE_DAILY_TURNS=240`, `ARCADE_DAILY_REVIEWS=24`). Public WebSocket stream connections refresh presence via `/ingress/presence` every 15 seconds, granting five minutes of active scheduling without granting control or bypassing rolling turn caps. All spectators share the same three resident cores.
+
+## Worker adapter and credentials
+
+- **Offline mock mode (`$0`):** Set `ARCADE_MOCK_AUTH=1` and `ARCADE_ACP_ENTRY="$PWD/tests/mock-acp-agent.mjs"`. No provider credentials are accessed or linked into worker task homes, and the mock adapter defaults to `ARCADE_MODEL` or `mock-arcade-model`.
+- **Live stdio ACP adapter environment:**
+  - `ARCADE_ACP_ENTRY`: stdio ACP adapter entrypoint (defaults to `node_modules/@agentclientprotocol/codex-acp/dist/index.js`).
+  - `ARCADE_ACP_CLI` (or legacy `ARCADE_CODEX_PATH`): optional explicit CLI binary path passed to the adapter. When unset and `ARCADE_SERVICE_TIER` is unset, `CODEX_PATH` is omitted so the adapter resolves its own bundled or `PATH` binary.
+  - `ARCADE_ACP_BIN`: optional bare binary name resolved via `PATH` when `ARCADE_ACP_CLI` / `ARCADE_CODEX_PATH` is unset.
+  - `ARCADE_MODEL`: optional model identifier requested from the ACP adapter; when unset outside mock mode, the worker accepts the adapter's default model.
+  - `ARCADE_SERVICE_TIER`: optional explicit service tier slug (`^[a-z0-9_-]{1,32}$`, unset by default). When set, `agent/codex-service-tier.mjs` requires `ARCADE_NATIVE_CLI` / `ARCADE_NATIVE_CODEX` (or `ARCADE_ACP_CLI` / `ARCADE_CODEX_PATH` / `PATH`-resolved `ARCADE_ACP_BIN`) and fails closed if unconfigured.
+- **Private credential storage & zero secret logging:** Provision provider authentication files inside the dedicated unprivileged worker home (mode `0700` directory, mode `0600` files), strictly outside source control and excluded from `deploy/backup.py` SQLite snapshots. Never log authentication files, bearer tokens, or raw provider transcripts.

@@ -3,7 +3,7 @@ import { classifyFailure } from "./failure.js";
 import { readFile, writeFile, rename, mkdir, open } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { openRuntime, ROOT, STATE } from "./runtime.mjs";
+import { openRuntime, resolveRuntimeConfig, ROOT, STATE } from "./runtime.mjs";
 const origin = process.env.ARCADE_URL || "http://127.0.0.1:8790";
 if (new URL(origin).hostname !== "127.0.0.1")
   throw new Error("Local gateway required.");
@@ -36,8 +36,10 @@ const token = (
   await readFile(path.join(stateDir, "control-token"), "utf8")
 ).trim();
 const owner = randomUUID();
+const { model: requestedModel, serviceTier } = resolveRuntimeConfig();
 let epoch,
   runtime,
+  confirmedModel = requestedModel || "",
   stopping = false,
   turns = 0;
 async function post(route, data) {
@@ -71,9 +73,9 @@ async function setStatus(activity) {
       owner,
       epoch,
       activity,
-      model: "gpt-5.6-sol",
+      model: confirmedModel,
       effort: "low",
-      service_tier_requested: "ultrafast",
+      service_tier_requested: serviceTier || null,
       turns,
       session_resumed: runtime?.resumed || false,
     }).catch(() => {});
@@ -153,11 +155,11 @@ try {
     runtime.close();
     throw new Error("Supervisor stopped during initialization.");
   }
-  const model = runtime.options.find(
-    (x) => x.category === "model",
-  )?.currentValue;
-  if (!["gpt-5.6-sol"].includes(model))
+  const model =
+    runtime.options.find((x) => x.category === "model")?.currentValue || "";
+  if (requestedModel && model !== requestedModel)
     throw new Error("Requested model was not confirmed by the adapter.");
+  confirmedModel = model;
   await persist(path.join(stateDir, "resident.json"), {
     resident: residentId,
     sessionId: runtime.sessionId,

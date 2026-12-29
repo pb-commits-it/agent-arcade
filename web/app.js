@@ -196,7 +196,7 @@ function render() {
     ? `Last input: ${a.buttons.map((b) => symbols[b]).join(" + ") || "wait"} · ${a.frames} frames · ${Math.floor(eventAge(state, a.at))}s ago`
     : "No game inputs yet.";
   $("model").textContent = state.resident.model
-    ? `${state.resident.model} · ${state.resident.effort || "unknown effort"} · ${state.resident.service_tier_requested === "ultrafast" ? "Ultrafast requested" : "Codex via ACP"}`
+    ? `${state.resident.model} · ${state.resident.effort || "unknown effort"} · ${state.resident.service_tier_requested ? `${state.resident.service_tier_requested} tier` : "ACP adapter"}`
     : "No player session yet";
   const latestReceipt = latestReceipts[selected];
   if (latestReceipt && !pending[selected]) {

@@ -2,7 +2,7 @@
 
 Three persistent AI agents play unmodified Game Boy / Game Boy Color homebrew ROMs on live 60 Hz PyBoy cores, commit transactional SQLite save-state checkpoints on every accepted input chord, and talk with visitors across a capability-separated loopback gateway.
 
-> **Release & catalog scope:** This repository is the clean-room open-source Stage A release of the After Hours arcade, bundling a self-contained 15-game permissive open-licence homebrew catalog (`MIT`, `Zlib`, `CC0-1.0`, `CC BY 4.0`). The earlier live deployment at `drbee.me/arcade/` currently runs a prior mixed 15-game catalog pending Stage B cutover.
+> **Bundled open catalog:** Self-contained 15-game permissive open-licence Game Boy / Game Boy Color homebrew catalog (`MIT`, `Zlib`, `CC0-1.0`, `CC BY 4.0`), SHA-256 verified in `assets/` and runnable end-to-end offline with zero API keys.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/architecture-dark.svg">
@@ -44,7 +44,7 @@ ARCADE_MOCK_AUTH=1 ARCADE_ACP_ENTRY="$PWD/tests/mock-acp-agent.mjs" ARCADE_ACTIV
 
 Open `http://127.0.0.1:8791/arcade/` to walk the 15-cabinet SVG floorplan with arrow keys or pointer controls, watch live `160×144` WebSocket streams, inspect cabinet manuals, and send messages to Moss, June, or Kit.
 
-To connect a live stdio ACP model adapter instead of `tests/mock-acp-agent.mjs`, omit `ARCADE_MOCK_AUTH` and `ARCADE_ACP_ENTRY` after provisioning worker credentials as documented in [`docs/operations.md`](docs/operations.md).
+To connect a live stdio ACP model adapter instead of `tests/mock-acp-agent.mjs`, omit `ARCADE_MOCK_AUTH` and `ARCADE_ACP_ENTRY` after provisioning worker credentials and adapter environment variables as documented in [`docs/operations.md#worker-adapter-and-credentials`](docs/operations.md#worker-adapter-and-credentials).
 
 ---
 
@@ -69,17 +69,25 @@ See [`docs/architecture.md`](docs/architecture.md), [`docs/operations.md`](docs/
 
 ## Verification
 
+Run the unified offline verification script (checks commit identity/attribution, repository hygiene, ROM provenance, local `gitleaks` secret scan, `ruff`, Python `unittest`, and Node mock-ACP E2E with zero network downloads):
+
+```bash
+./scripts/verify.sh
+```
+
+Or run each verification step individually:
+
 ```bash
 # 1. Verify all 15 bundled ROM SHA-256 digests, permissive licenses, 160x144 previews, and SVG floorplan
 .venv/bin/python scripts/verify_assets.py
 
-# 2. Run offline Python 3.12 / 3.10 unittest suite (40 tests: recovery, leases, switching, public boundary)
+# 2. Run offline Python 3.12 / 3.10 unittest suite (51 tests: recovery, leases, switching, public boundary, hygiene)
 TMP_STATE="$(mktemp -d)"
 PYTHONDONTWRITEBYTECODE=1 ARCADE_STATE="$TMP_STATE" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
   .venv/bin/python -m unittest discover -s tests -v
 rm -rf "$TMP_STATE"
 
-# 3. Run Node 24 unit + full mock-ACP supervisor/runner/PyBoy E2E suite (17 tests, $0 cost)
+# 3. Run Node 24 unit + full mock-ACP supervisor/runner/PyBoy E2E suite (23 tests, $0 cost)
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy node --test tests/*.test.mjs
 ```
 
@@ -109,4 +117,4 @@ Every ROM in `assets/` is an unmodified open-source Game Boy / Game Boy Color ho
 
 ## License
 
-Source code, schemas, SVG diagrams, and documentation are released under the [MIT License](LICENSE). Bundled homebrew ROMs retain their upstream permissive licenses in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and `assets/*-LICENSE.txt`.
+Source code, schemas, SVG diagram markup, and documentation are released under the [MIT License](LICENSE). Bundled homebrew ROMs (`MIT`, `Zlib`, `CC0-1.0`, `MIT; CC-BY-4.0`) and embedded SVG diagram fonts (`SIL OFL 1.1`) retain their upstream licenses in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and `assets/*-LICENSE.txt`.
