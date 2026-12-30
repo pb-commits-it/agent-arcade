@@ -1,3 +1,4 @@
+import ast
 import base64
 import hashlib
 import os
@@ -25,6 +26,52 @@ PINNED_IBM_PLEX_ZIP_SHA256 = (
 
 BINARY_SUFFIXES = {".gb", ".gbc", ".png", ".woff2", ".ico", ".jpg", ".jpeg", ".webp"}
 
+# Opaque (length, lowercase UTF-8 SHA-256) digest tables for sliding-window hygiene matching.
+GLOBAL_DISALLOWED_DIGESTS: dict[int, set[str]] = {
+    5: {"7c82602500857aa6ed0cf38c4c3e4ec645bdcaa82c00b9155eb08be100c778a9"},
+    7: {
+        "48afdbc36b93a0106652cc53da65795870c1d1359612ed1550489bcd327bda15",
+        "056678d2bfef5a19070a13a3aa402b8ee00d672add268cbdc62e9509831d9b95",
+        "542fe1c7bd5bda4a44fe8e8a5343eae52f33d68b2bc49722280a10a98f8fc56e",
+    },
+    10: {
+        "9f67d183c9f3c202292c3048aefc3a2501bd8aa03bde2c66f392b5ef6546cafa",
+        "841c60f2f89285f7a0b4c8e00397e45f78fe6d9365d1ee88211af25885777429",
+    },
+    14: {"d7fc65be60a6ad43e31ae5aa80cf20068f09b951e2b34b81d3ad8609a1fd8228"},
+    30: {"3ea925194979abc5ba9d600c349014f8a9a665b6ec576c0fa627524b6b99aab1"},
+}
+
+DOMAIN_DISALLOWED_DIGESTS: dict[int, set[str]] = {
+    8: {"50f6a78f7a1191fd05a62abe7527d96b8480ade8be12faeef88cd21549c5528a"},
+}
+
+MODEL_DISALLOWED_DIGESTS: dict[int, set[str]] = {
+    9: {"0b59b63958709c2c508c39a42d044b9a04ba44d67d534a8985a3ea672b6676ce"},
+    11: {"419255f2bb4c6801939e868fe2cdbbdc34d51742400939d1842d262a1fec749c"},
+}
+
+
+def find_digest_hits(text: str, by_length: dict[int, set[str]]) -> list[tuple[int, str]]:
+    """Sliding-window SHA-256 substring matcher over lowercase UTF-8 text."""
+    low = text.lower().encode("utf-8")
+    n = len(low)
+    hits: list[tuple[int, str]] = []
+    sha256 = hashlib.sha256
+    for win_len, digests in by_length.items():
+        if win_len <= 0 or win_len > n:
+            continue
+        seen_slices: set[bytes] = set()
+        for i in range(n - win_len + 1):
+            window = low[i : i + win_len]
+            if window in seen_slices:
+                continue
+            seen_slices.add(window)
+            digest = sha256(window).hexdigest()
+            if digest in digests:
+                hits.append((win_len, digest))
+    return hits
+
 
 def tracked_files() -> list[Path]:
     out = subprocess.check_output(["git", "ls-files"], cwd=ROOT, text=True)
@@ -41,7 +88,16 @@ def tracked_text_files() -> list[Path]:
 
 
 class RepositoryHygieneTests(unittest.TestCase):
-    def test_no_github_actions_directory(self):
+    def test_sliding_window_digest_matcher_on_neutral_synthetic_needle(self):
+        needle = "synthetic-needle-99"
+        table = {len(needle): {hashlib.sha256(needle.encode("utf-8")).hexdigest()}}
+        self.assertEqual(find_digest_hits("clean repository text", table), [])
+        # Exact match, mixed-case match, embedded word, and multi-word phrase matches
+        self.assertEqual(len(find_digest_hits(needle, table)), 1)
+        self.assertEqual(len(find_digest_hits("prefix/Synthetic-Needle-99/suffix", table)), 1)
+        self.assertEqual(len(find_digest_hits("embeddedSYNTHETIC-NEEDLE-99token", table)), 1)
+
+    def test_no_github_actions_directory_and_verify_script_contract(self):
         self.assertFalse(
             (ROOT / ".github").exists(),
             ".github directory must not exist in the repository",
@@ -60,47 +116,100 @@ class RepositoryHygieneTests(unittest.TestCase):
             re.search(r"\b(?:curl|wget)\b", script_text),
             "scripts/verify.sh must run strictly offline with zero curl/wget calls",
         )
-
-    def test_no_macos_homebrew_paths(self):
-        needle = "/opt/" + "homebrew/"
-        hits = []
-        for path in tracked_text_files():
-            text = path.read_text("utf-8", errors="replace")
-            if needle in text.lower():
-                hits.append(str(path.relative_to(ROOT)))
-        self.assertEqual(hits, [], f"Found macOS local prefix in: {hits}")
-
-    def test_no_internal_stage_or_offline_ci_copy(self):
-        needles = (
-            "stage " + "a",
-            "stage " + "b",
-            "cut" + "over",
-            "clean-" + "room",
-            "offline " + "ci",
-            "approved from paul's " + "reference",
-            "at" + "las",
+        self.assertIn(
+            "scripts/benchmark_soak.py",
+            script_text,
+            "scripts/verify.sh must wire the offline soak benchmark smoke check",
         )
+
+    def test_no_disallowed_global_tokens_by_digest(self):
         hits = []
         for path in tracked_text_files():
             rel = str(path.relative_to(ROOT))
-            low = path.read_text("utf-8", errors="replace").lower()
-            for needle in needles:
-                if needle in low:
-                    hits.append((rel, needle))
-        self.assertEqual(hits, [], f"Found disallowed internal copy: {hits}")
+            text = path.read_text("utf-8", errors="replace")
+            matched = find_digest_hits(text, GLOBAL_DISALLOWED_DIGESTS)
+            if matched:
+                hits.append((rel, matched))
+        self.assertEqual(hits, [], f"Found disallowed global digest matches: {hits}")
 
-    def test_no_hardcoded_drbee_in_product_code(self):
-        needle = "dr" + "bee.me"
+    def test_no_hardcoded_personal_domain_by_digest(self):
         scoped_prefixes = ("arcade/", "agent/", "web/", "tests/", "docs/")
         scoped_files = {"README.md", "THIRD_PARTY_NOTICES.md"}
         hits = []
         for path in tracked_text_files():
             rel = str(path.relative_to(ROOT))
             if rel in scoped_files or rel.startswith(scoped_prefixes):
-                low = path.read_text("utf-8", errors="replace").lower()
-                if needle in low:
-                    hits.append(rel)
-        self.assertEqual(hits, [], f"Found hard-coded personal domain in: {hits}")
+                text = path.read_text("utf-8", errors="replace")
+                matched = find_digest_hits(text, DOMAIN_DISALLOWED_DIGESTS)
+                if matched:
+                    hits.append((rel, matched))
+        self.assertEqual(hits, [], f"Found hard-coded personal domain digest matches: {hits}")
+
+    def test_no_hardcoded_model_or_tier_tokens_by_digest(self):
+        scoped_prefixes = ("agent/", "arcade/", "web/", "tests/", "scripts/", "docs/")
+        scoped_files = {"README.md"}
+        hits = []
+        for path in tracked_text_files():
+            rel = str(path.relative_to(ROOT))
+            if rel in scoped_files or rel.startswith(scoped_prefixes):
+                text = path.read_text("utf-8", errors="replace")
+                matched = find_digest_hits(text, MODEL_DISALLOWED_DIGESTS)
+                if matched:
+                    hits.append((rel, matched))
+        self.assertEqual(hits, [], f"Found hard-coded model/tier digest matches: {hits}")
+
+    def test_v02_docs_and_no_badges_or_hosted_ci_claims(self):
+        replay_doc = ROOT / "docs/replay-format.md"
+        self.assertTrue(replay_doc.is_file(), "docs/replay-format.md must exist")
+        readme = (ROOT / "README.md").read_text("utf-8")
+        arch = (ROOT / "docs/architecture.md").read_text("utf-8")
+        ops = (ROOT / "docs/operations.md").read_text("utf-8")
+
+        self.assertIn("docs/replay-format.md", readme)
+        self.assertIn("replay-format.md", arch)
+        self.assertIn("docs/operations.md#worker-adapter-and-credentials", readme)
+        self.assertIn("## Worker adapter and credentials", ops)
+        self.assertIn("python -m arcade.journal redact", ops)
+        self.assertIn("python -m arcade.checkpoints reseal", ops)
+        self.assertIn("scripts/benchmark_soak.py", ops)
+
+        for forbidden_badge in ("img.shields.io", "badge.svg", "actions/workflows"):
+            self.assertNotIn(
+                forbidden_badge,
+                readme.lower(),
+                f"README.md must not contain badge or hosted workflow URL: {forbidden_badge}",
+            )
+
+    def test_python_310_stdlib_compatibility(self):
+        forbidden_attrs = {
+            ("datetime", "UTC"),
+            ("hashlib", "file_digest"),
+            ("asyncio", "TaskGroup"),
+            ("asyncio", "timeout"),
+            ("typing", "Self"),
+        }
+        forbidden_imports = {"tomllib"}
+        forbidden_from = forbidden_attrs
+        errors = []
+        for root_dir in ("arcade", "scripts", "tests"):
+            for path in sorted((ROOT / root_dir).rglob("*.py")):
+                tree = ast.parse(path.read_text("utf-8"), filename=str(path))
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Import):
+                        for alias in node.names:
+                            if alias.name in forbidden_imports:
+                                errors.append(f"{path}:{node.lineno}: import {alias.name}")
+                    elif isinstance(node, ast.ImportFrom):
+                        mod = node.module or ""
+                        if mod in forbidden_imports:
+                            errors.append(f"{path}:{node.lineno}: from {mod}")
+                        for alias in node.names:
+                            if (mod, alias.name) in forbidden_from:
+                                errors.append(f"{path}:{node.lineno}: from {mod} import {alias.name}")
+                    elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+                        if (node.value.id, node.attr) in forbidden_attrs:
+                            errors.append(f"{path}:{node.lineno}: {node.value.id}.{node.attr}")
+        self.assertEqual(errors, [], f"Python 3.11+ only stdlib usages found: {errors}")
 
     def test_svg_xml_safety_ofl_and_plan_copy(self):
         notices = (ROOT / "THIRD_PARTY_NOTICES.md").read_text("utf-8")
@@ -185,26 +294,6 @@ class RepositoryHygieneTests(unittest.TestCase):
                 if family == "IBM Plex Mono":
                     plex_seen[weight] = (len(raw), digest)
             self.assertEqual(plex_seen, PINNED_IBM_PLEX_MONO)
-
-    def test_readme_operations_anchor_exists(self):
-        readme = (ROOT / "README.md").read_text("utf-8")
-        operations = (ROOT / "docs/operations.md").read_text("utf-8")
-        self.assertIn("docs/operations.md#worker-adapter-and-credentials", readme)
-        self.assertIn("## Worker adapter and credentials", operations)
-
-    def test_no_unverified_model_or_tier_hardcoded(self):
-        needles = ("gpt-5.6-" + "sol", "ultra" + "fast")
-        scoped_prefixes = ("agent/", "arcade/", "web/", "tests/", "scripts/", "docs/")
-        scoped_files = {"README.md"}
-        hits = []
-        for path in tracked_text_files():
-            rel = str(path.relative_to(ROOT))
-            if rel in scoped_files or rel.startswith(scoped_prefixes):
-                low = path.read_text("utf-8", errors="replace").lower()
-                for needle in needles:
-                    if needle in low:
-                        hits.append((rel, needle))
-        self.assertEqual(hits, [], f"Found hard-coded model/tier token: {hits}")
 
 
 if __name__ == "__main__":

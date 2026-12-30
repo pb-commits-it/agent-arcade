@@ -29,7 +29,50 @@ Always use SQLite's online backup API (or stop the engine cleanly before copying
 
 ## Retention and maintenance
 
-Visitor conversation retains up to 500 recent messages plus unresolved requests; pending admission is capped at 500 per resident, and request tombstones retain the latest 1,000 IDs. Monitor disk usage under `/var/lib/after-hours` and `/var/lib/after-hours-worker/state` alongside daily launch reservations.
+Visitor conversation retains up to 500 recent messages plus unresolved requests; pending admission is capped at 500 per resident, and request tombstones retain the latest 1,000 IDs. `journal_text` mirrors the 500-message retention bound, and `journal_frames` retains up to `ARCADE_MAX_JOURNAL_FRAMES` (default `500`, minimum `10`) recent screenshots while preserving frames referenced by `journal_snapshots`. Monitor disk usage under `/var/lib/after-hours` and `/var/lib/after-hours-worker/state` alongside daily launch reservations.
+
+### Journal verification and message redaction
+
+Verify a resident's hash chain and retained frame blobs read-only at any time:
+
+```bash
+python -m arcade.journal verify --state-dir /var/lib/after-hours
+python -m arcade.journal verify --state-dir /var/lib/after-hours/players/june
+```
+
+To redact a specific message (`messages.id`) without breaking hash-chain integrity:
+
+```bash
+python -m arcade.journal redact --state-dir <resident-state-dir> --message-id <id>
+```
+
+On the release host, run `redact` as the `after-hours-engine.service` service user (never as `root` inside the `DynamicUser` state directory).
+
+### Checkpoint verification and post-rollback reseal / restore
+
+Verify `current_integrity` and `<state_dir>/checkpoints/manifest.json` read-only:
+
+```bash
+python -m arcade.checkpoints verify --state-dir <resident-state-dir>
+```
+
+If an engine rolls back to v0.1 and later re-deploys v0.2, v0.1 may have advanced `current` without updating `current_integrity`. Startup fails closed with `CheckpointSealMismatchError` and leaves `current` untouched. Keep `after-hours-engine.service` stopped and run one of the following as the `after-hours-engine.service` service user (both commands acquire `engine.lock` non-blocking and refuse while an engine process is live):
+
+```bash
+# Accept the advanced current row after verifying PRAGMA quick_check == ok
+python -m arcade.checkpoints reseal --state-dir <resident-state-dir>
+
+# Or copy-aside current and revert to the newest verified checkpoint slot
+python -m arcade.checkpoints restore-latest --state-dir <resident-state-dir>
+```
+
+### Offline loopback soak benchmark
+
+Validate live fanout latency, replay HTTP load isolation, edge 13th-socket HTTP `403` refusal, and durable SQLite WAL write/verify throughput locally at `$0` cost:
+
+```bash
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy .venv/bin/python scripts/benchmark_soak.py --mode quick --enforce-budgets
+```
 
 ## Installation contract
 

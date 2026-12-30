@@ -24,6 +24,7 @@ GITLEAKS="${GITLEAKS_BIN:-gitleaks}"
 
 echo "[1/7] Checking commit identity, attribution trailers, zero-.github/, and repository hygiene..."
 "$PYTHON" - <<'PY'
+import hashlib
 import re
 import subprocess
 import sys
@@ -73,38 +74,64 @@ if (root / ".github").exists() or subprocess.check_output(
     sys.exit(1)
 
 binary_suffixes = {".gb", ".gbc", ".png", ".woff2", ".ico", ".jpg", ".jpeg", ".webp"}
-global_needles = (
-    "/opt/" + "homebrew/",
-    "stage " + "a",
-    "stage " + "b",
-    "cut" + "over",
-    "clean-" + "room",
-    "offline " + "ci",
-    "at" + "las",
-    "approved from paul's " + "reference",
-)
-domain_needle = "dr" + "bee.me"
-model_needles = ("gpt-5.6-" + "sol", "ultra" + "fast")
+global_digests = {
+    5: {"7c82602500857aa6ed0cf38c4c3e4ec645bdcaa82c00b9155eb08be100c778a9"},
+    7: {
+        "48afdbc36b93a0106652cc53da65795870c1d1359612ed1550489bcd327bda15",
+        "056678d2bfef5a19070a13a3aa402b8ee00d672add268cbdc62e9509831d9b95",
+        "542fe1c7bd5bda4a44fe8e8a5343eae52f33d68b2bc49722280a10a98f8fc56e",
+    },
+    10: {
+        "9f67d183c9f3c202292c3048aefc3a2501bd8aa03bde2c66f392b5ef6546cafa",
+        "841c60f2f89285f7a0b4c8e00397e45f78fe6d9365d1ee88211af25885777429",
+    },
+    14: {"d7fc65be60a6ad43e31ae5aa80cf20068f09b951e2b34b81d3ad8609a1fd8228"},
+    30: {"3ea925194979abc5ba9d600c349014f8a9a665b6ec576c0fa627524b6b99aab1"},
+}
+domain_digests = {
+    8: {"50f6a78f7a1191fd05a62abe7527d96b8480ade8be12faeef88cd21549c5528a"},
+}
+model_digests = {
+    9: {"0b59b63958709c2c508c39a42d044b9a04ba44d67d534a8985a3ea672b6676ce"},
+    11: {"419255f2bb4c6801939e868fe2cdbbdc34d51742400939d1842d262a1fec749c"},
+}
 domain_prefixes = ("arcade/", "agent/", "web/", "tests/", "docs/")
 domain_files = {"README.md", "THIRD_PARTY_NOTICES.md"}
 model_prefixes = ("agent/", "arcade/", "web/", "tests/", "scripts/", "docs/")
 model_files = {"README.md"}
+
+def find_digest_hits(low_bytes, by_length):
+    n = len(low_bytes)
+    hits = []
+    sha256 = hashlib.sha256
+    for win_len, digests in by_length.items():
+        if win_len > n:
+            continue
+        seen = set()
+        for i in range(n - win_len + 1):
+            window = low_bytes[i : i + win_len]
+            if window in seen:
+                continue
+            seen.add(window)
+            digest = sha256(window).hexdigest()
+            if digest in digests:
+                hits.append((win_len, digest))
+    return hits
 
 errors = []
 for rel in subprocess.check_output(["git", "ls-files"], text=True).splitlines():
     path = root / rel
     if not path.is_file() or path.suffix.lower() in binary_suffixes:
         continue
-    low = path.read_text("utf-8", errors="replace").lower()
-    for needle in global_needles:
-        if needle in low:
-            errors.append(f"{rel}: disallowed token {needle!r}")
-    if (rel in domain_files or rel.startswith(domain_prefixes)) and domain_needle in low:
-        errors.append(f"{rel}: disallowed hard-coded domain")
+    low_bytes = path.read_text("utf-8", errors="replace").lower().encode("utf-8")
+    for win_len, digest in find_digest_hits(low_bytes, global_digests):
+        errors.append(f"{rel}: disallowed token digest len={win_len} sha256={digest[:16]}")
+    if rel in domain_files or rel.startswith(domain_prefixes):
+        for win_len, digest in find_digest_hits(low_bytes, domain_digests):
+            errors.append(f"{rel}: disallowed hard-coded domain digest sha256={digest[:16]}")
     if rel in model_files or rel.startswith(model_prefixes):
-        for needle in model_needles:
-            if needle in low:
-                errors.append(f"{rel}: disallowed hard-coded model/tier token {needle!r}")
+        for win_len, digest in find_digest_hits(low_bytes, model_digests):
+            errors.append(f"{rel}: disallowed hard-coded model/tier digest sha256={digest[:16]}")
 
 if errors:
     for err in errors:

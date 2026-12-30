@@ -42,7 +42,7 @@ ARCADE_MOCK_AUTH=1 ARCADE_ACP_ENTRY="$PWD/tests/mock-acp-agent.mjs" ARCADE_ACTIV
   node agent/arcade-supervisor.mjs
 ```
 
-Open `http://127.0.0.1:8791/arcade/` to walk the 15-cabinet SVG floorplan with arrow keys or pointer controls, watch live `160×144` WebSocket streams, inspect cabinet manuals, and send messages to Moss, June, or Kit.
+Open `http://127.0.0.1:8791/arcade/` to walk the 15-cabinet SVG floorplan with arrow keys or pointer controls, watch live `160×144` WebSocket streams, toggle **Live** vs **Replay** mode to scrub recorded session timelines and inspect state snapshots, inspect cabinet manuals, and send messages to Moss, June, or Kit.
 
 To connect a live stdio ACP model adapter instead of `tests/mock-acp-agent.mjs`, omit `ARCADE_MOCK_AUTH` and `ARCADE_ACP_ENTRY` after provisioning worker credentials and adapter environment variables as documented in [`docs/operations.md#worker-adapter-and-credentials`](docs/operations.md#worker-adapter-and-credentials).
 
@@ -52,24 +52,25 @@ To connect a live stdio ACP model adapter instead of `tests/mock-acp-agent.mjs`,
 
 ### What Is Implemented
 
-- **Capability-separated loopback services (`arcade/public.py`, `arcade/server.py`):** The public edge (`127.0.0.1:8791`, `DynamicUser=yes`, `MemoryMax=256M`) receives only the `ingress-token` HMAC secret, enforces exact `Origin`, a `2 KiB` POST body cap, and `HMAC-SHA256(utc_day:client_ip)` rate limits (`2 s` cross-resident, `96` total WebSockets, `12`/IP), and never proxies `/control/*`, `/manager/*`, or `/supervisor/*`.
-- **Transactional save-state + PNG commits (`arcade/engine.py`):** Every accepted input (`owner`, `epoch`, `action_id`, `expected_seq`, `<= 4` buttons, `1..120` frames) steps `PyBoy`, releases all held buttons before snapshotting, and commits `(save_state, final_png, clip, receipt, seq + 1)` atomically in WAL SQLite. Snapshot failure reloads the prior SQLite save and emits a `recovered` frame packet.
-- **Epoch-fenced leases & exclusive cabinet occupancy:** Controllers claim `90 s` epoch-numbered leases (`15 s` heartbeats); server restart or `scripts/pause.py` increments the epoch and pauses cores immediately. `world_lock` enforces exclusive cabinet occupancy across the 15 games while preserving each `(resident, game_id)` save across switches.
+- **Capability-separated loopback services (`arcade/public.py`, `arcade/server.py`):** The public edge (`127.0.0.1:8791`, `DynamicUser=yes`, `MemoryMax=256M`) receives only the `ingress-token` HMAC secret, enforces exact `Origin`, a `2 KiB` POST body cap, and `HMAC-SHA256(utc_day:client_ip)` rate limits (`2 s` cross-resident, `96` live WebSockets, `12`/IP), and never proxies `/control/*`, `/manager/*`, or `/supervisor/*`.
+- **Transactional save-state commits, hash-chained journal & atomic checkpoint ring (`arcade/engine.py`, `arcade/journal.py`, `arcade/checkpoints.py`):** Every accepted input (`owner`, `epoch`, `action_id`, `expected_seq`, `<= 4` buttons, `1..120` frames) steps `PyBoy`, releases all held buttons before snapshotting, and commits `(save_state, final_png, current_integrity seal, clip, receipt, session_journal event, seq + 1)` atomically in WAL SQLite. A separate `journal_text` table stores redactable message text and per-message salt (`sha256(salt + text)` in the hash chain), preserving 500-message retention while keeping chain verification green after operator redaction. Non-fatal atomic checkpoint rotation maintains a SHA-256-sealed 5-slot ring (`manifest.json` + `manifest.prev.json`) with startup quarantine on ahead-of-seal mismatches and copy-aside auto-recovery on bit-rot.
+- **Fair-queue multi-agent turn scheduler & crash-safe lease recovery (`arcade/scheduler.py`, `arcade/manager.py`, `agent/`):** Server-authoritative fair-queue ordering prevents starvation under continuous visitor wakes, bounds concurrency (`ARCADE_MAX_CONCURRENT_AGENTS`), enforces rolling per-resident turn and optional context-occupancy caps, renews launch leases via `/supervisor/heartbeat`, and automatically reclaims orphaned leases after supervisor or worker crashes with bounded backoff and stale-lease `409` fencing.
+- **Load-isolated read-only spectator replay API & timeline scrubber UI (`arcade/replays.py`, `web/replay-timeline.js`):** Dedicated `mode=ro` (`PRAGMA query_only=ON`) SQLite queries, `O(1)` materialized snapshots, isolated edge `replay_client` + per-client token bucket + in-flight cap + frame-only LRU, and a separate `replay_viewers` WebSocket pool (`<= 16`, strictly outside presence heartbeats) power the browser's `LIVE` vs `REPLAY` badge, timeline scrubber, and state inspector without impacting live play.
 - **Scoped stdio MCP tools & correlated `allow_once` permissions (`agent/`):** Residents receive 11 tools (`observe`, `read_manual`, `act`, `act_sequence`, `choose_game`, `move`, `reply`, `dismiss`, `say`, `talk_to`, `ack_peer`) capped at `6` game/movement actions per turn; the hourly manager receives 3 tools (`observe_world`, `set_resident_goal`, `set_resident_mode`). Host filesystem, terminal, and web tools are disabled, and `agent/permissions.mjs` approves only correlated `toolCallId` requests.
 
 ### Explicit Limits & Tradeoffs
 
 - **Continuous clock vs. reaction latency:** In continuous mode (`create_production_app`), the neutral Game Boy clock ticks every 4 frames between model tool calls. Multi-step `act_sequence` plans (`1..6` steps, `<= 360` frames) cut round trips, but high-latency model deliberation is not a real-time reflex controller, and `completion_verified` remains `false`.
-- **Turn reservations vs. dollar accounting:** `arcade/manager.py` enforces a durable rolling 24-hour cap of `240` resident prompt turns, `24` manager reviews, and `48` goal updates (`45 s` supervisor lease). These bound scheduled turn launches rather than provider dollar spend or raw token counts.
+- **Turn & context-occupancy budgets vs. provider billing:** `arcade/manager.py` and `arcade/scheduler.py` enforce durable rolling 24-hour caps of `240` global resident prompt turns, `120` per-resident turns, `24` manager reviews, `48` goal updates, and optional context-occupancy limits (`ARCADE_SESSION_TOKEN_BUDGET`, `ARCADE_RESIDENT_DAILY_TOKENS`). These bound scheduled turn launches and reported context-window occupancy rather than provider billing spend.
 - **Conversation boundaries:** Per-IP/resident cooldowns (`10 s` inbox, `2 s` edge) and `500`-message bounded queues rate-limit traffic, and peer speech stops at `3` reply hops (`30 s` sender cooldown, `60/day`). Semantic content moderation and multi-visitor shared avatar positions are not part of this baseline.
 
-See [`docs/architecture.md`](docs/architecture.md), [`docs/operations.md`](docs/operations.md), and [`docs/npc-world.md`](docs/npc-world.md) for full protocol and `systemd`/`nginx` deployment details.
+See [`docs/architecture.md`](docs/architecture.md), [`docs/replay-format.md`](docs/replay-format.md), [`docs/operations.md`](docs/operations.md), and [`docs/npc-world.md`](docs/npc-world.md) for full protocol, replay format, and `systemd`/`nginx` deployment details.
 
 ---
 
 ## Verification
 
-Run the unified offline verification script (checks commit identity/attribution, repository hygiene, ROM provenance, local `gitleaks` secret scan, `ruff`, Python `unittest`, and Node mock-ACP E2E with zero network downloads):
+Run the unified 7-step offline verification script (checks commit identity/attribution, digest-based repository hygiene, ROM provenance, local `gitleaks` secret scan, `ruff`, Python `unittest`, Node unit + mock-ACP E2E + headless Chrome CDP UI check, and offline loopback soak smoke benchmark with zero network downloads):
 
 ```bash
 ./scripts/verify.sh
@@ -81,14 +82,17 @@ Or run each verification step individually:
 # 1. Verify all 15 bundled ROM SHA-256 digests, permissive licenses, 160x144 previews, and SVG floorplan
 .venv/bin/python scripts/verify_assets.py
 
-# 2. Run offline Python 3.12 / 3.10 unittest suite (51 tests: recovery, leases, switching, public boundary, hygiene)
+# 2. Run offline Python 3.12 / 3.10 unittest suite (93 tests: journal, checkpoints, scheduler, replays, recovery, boundary, hygiene)
 TMP_STATE="$(mktemp -d)"
 PYTHONDONTWRITEBYTECODE=1 ARCADE_STATE="$TMP_STATE" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
   .venv/bin/python -m unittest discover -s tests -v
 rm -rf "$TMP_STATE"
 
-# 3. Run Node 24 unit + full mock-ACP supervisor/runner/PyBoy E2E suite (23 tests, $0 cost)
-SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy node --test tests/*.test.mjs
+# 3. Run Node 24 unit, mock-ACP E2E, scheduler fault, and headless Chrome CDP UI suite (29 tests, $0 cost)
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy node --test --test-concurrency=1 tests/*.test.mjs
+
+# 4. Run offline loopback soak benchmark with strict latency and throughput budgets
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy .venv/bin/python scripts/benchmark_soak.py --mode quick --enforce-budgets
 ```
 
 ---
