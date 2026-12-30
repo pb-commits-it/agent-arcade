@@ -1,6 +1,11 @@
 import { games } from "./catalog.js";
 import { eventAge, receiptLabel } from "./activity.js";
 import { CabinetStream } from "./live-stream.js";
+import {
+  ReplayTimelineController,
+  formatEventSummary,
+  formatModeBadge,
+} from "./replay-timeline.js";
 const $ = (id) => document.getElementById(id);
 const residents = {
   moss: { name: "Moss", x: 731, cabinet: "03" },
@@ -55,9 +60,110 @@ const states = {},
   frames = {},
   connections = {},
   streams = {};
+let replayBlobUrl = null;
 const url = (route, id = selected) =>
   "/arcade" + route + "?resident=" + encodeURIComponent(id);
+
+function setReplayScreenBlob(pngBytes) {
+  if (!pngBytes || !pngBytes.byteLength) return;
+  const next = URL.createObjectURL(new Blob([pngBytes], { type: "image/png" }));
+  const prev = replayBlobUrl;
+  replayBlobUrl = next;
+  $("large-screen").src = next;
+  if (prev) setTimeout(() => URL.revokeObjectURL(prev), 500);
+}
+
+const replay = new ReplayTimelineController({
+  onUpdate: (view) => renderReplayUI(view),
+  onStreamFrame: (meta, png) => {
+    setReplayScreenBlob(png);
+    $("large-screen").alt =
+      `Replay event #${meta.event_id} for ${residents[meta.resident_id]?.name || meta.resident_id}; frame ${meta.game_frame}.`;
+  },
+});
+
+function renderReplayUI(view) {
+  const badgeInfo = formatModeBadge(view.mode);
+  const badge = $("stream-mode-badge");
+  const frameWrap = document.querySelector(".screen-frame");
+  badge.textContent = badgeInfo.label;
+  badge.dataset.mode = badgeInfo.mode;
+  if (frameWrap) frameWrap.dataset.mode = badgeInfo.mode;
+  $("mode-live").setAttribute("aria-pressed", String(view.mode === "live"));
+  $("mode-replay").setAttribute("aria-pressed", String(view.mode === "replay"));
+  $("replay-panel").hidden = view.mode !== "replay";
+
+  if (view.mode !== "replay") {
+    displayFrame(selected);
+    return;
+  }
+
+  const scrubber = $("timeline-scrubber");
+  const empty = view.empty;
+  scrubber.disabled = empty;
+  $("replay-prev").disabled = empty || view.currentEventId <= (view.timeline?.min_event_id || 1);
+  $("replay-next").disabled = empty || view.currentEventId >= (view.timeline?.max_event_id || 1);
+  $("replay-play").disabled = empty;
+  $("replay-speed").disabled = empty;
+  $("replay-play").textContent = view.playing ? "Pause" : "Play";
+  $("replay-speed").value = view.speed;
+
+  if (empty) {
+    scrubber.min = "0";
+    scrubber.max = "0";
+    scrubber.value = "0";
+    $("sequence").textContent = "REPLAY · #0/0 · SEQ 0";
+    $("inspector-event").textContent = "No events";
+    $("inspector-seq").textContent = "—";
+    $("inspector-game").textContent = "—";
+    $("inspector-frame").textContent = "—";
+    $("inspector-location").textContent = "—";
+    $("inspector-kind").textContent = "—";
+    $("inspector-detail").textContent = view.error || "Journal is empty.";
+    $("inspector-integrity").textContent = view.timeline?.chain_verified ? "Verified" : "Unverified";
+    return;
+  }
+
+  scrubber.min = String(view.timeline.min_event_id || 1);
+  scrubber.max = String(view.timeline.max_event_id || 1);
+  scrubber.value = String(view.currentEventId || 1);
+  $("sequence").textContent = view.sequenceLabel;
+
+  const snap = view.snapshot;
+  if (snap) {
+    $("inspector-event").textContent = `#${snap.event_id} / ${view.timeline.total_events}`;
+    $("inspector-seq").textContent = String(snap.seq);
+    $("inspector-game").textContent = String(snap.game_title || snap.game_id || "—");
+    $("inspector-frame").textContent = String(snap.game_frame);
+    $("inspector-location").textContent = String(snap.location || "—");
+    $("inspector-kind").textContent = String(snap.event?.kind || "—");
+    $("inspector-detail").textContent = formatEventSummary(snap.event);
+    $("inspector-integrity").textContent = snap.chain_verified
+      ? `Verified (${String(snap.entry_hash || "").slice(0, 8)})`
+      : "Tamper detected";
+    if (!view.playing && snap.has_frame && snap.frame_url) {
+      $("large-screen").src = snap.frame_url;
+      $("large-screen").alt =
+        `Replay event #${snap.event_id} for ${residents[selected]?.name || selected}; frame ${snap.game_frame}.`;
+    }
+  } else if (view.error) {
+    $("inspector-detail").textContent = view.error;
+  }
+}
+
+$("mode-live").addEventListener("click", () => replay.returnToLive());
+$("mode-replay").addEventListener("click", () => void replay.enterReplay(selected));
+$("replay-return-live").addEventListener("click", () => replay.returnToLive());
+$("replay-prev").addEventListener("click", () => void replay.step(-1));
+$("replay-next").addEventListener("click", () => void replay.step(1));
+$("replay-play").addEventListener("click", () => replay.togglePlay());
+$("replay-speed").addEventListener("change", (e) => replay.setSpeed(e.target.value));
+$("timeline-scrubber").addEventListener("input", (e) => {
+  void replay.scrubTo(Number(e.target.value));
+});
+
 function displayFrame(id) {
+  if (replay.mode === "replay") return;
   if (id !== selected || !frames[id]) return;
   const { url: src, meta } = frames[id];
   $("large-screen").src = src;
@@ -108,9 +214,10 @@ for (const id of Object.keys(residents)) {
   );
   streams[id].connect(id);
 }
-window.addEventListener("pagehide", () =>
-  Object.values(streams).forEach((s) => s.close()),
-);
+window.addEventListener("pagehide", () => {
+  replay.returnToLive();
+  Object.values(streams).forEach((s) => s.close());
+});
 window.addEventListener("pageshow", (e) => {
   if (e.persisted) for (const [id, s] of Object.entries(streams)) s.connect(id);
 });
@@ -118,6 +225,7 @@ function select(id) {
   if (!residents[id]) return;
   if (selected !== id) {
     selected = id;
+    replay.onResidentChanged(id);
     seen = new Set();
     $("messages").replaceChildren();
     $("message").value = "";

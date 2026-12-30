@@ -146,7 +146,14 @@
             </div>
             <span id="activity">OFFLINE</span>
           </div>
-          <div class="screen-frame">
+          <div class="mode-bar" role="group" aria-label="Stream view mode">
+            <span id="stream-mode-badge" data-mode="live" role="status">LIVE</span>
+            <div class="mode-switch">
+              <button id="mode-live" type="button" aria-pressed="true">Live</button>
+              <button id="mode-replay" type="button" aria-pressed="false">Replay</button>
+            </div>
+          </div>
+          <div class="screen-frame" data-mode="live">
             <img
               id="large-screen"
               src="/arcade/api/frame?resident=moss"
@@ -159,6 +166,41 @@
             <strong id="game-title">Tobu Tobu Girl Deluxe</strong
             ><span id="sequence">Waiting for frame</span>
           </div>
+          <section id="replay-panel" class="replay-panel" hidden aria-label="Session replay timeline">
+            <label for="timeline-scrubber" class="replay-label">Recorded session timeline</label>
+            <input
+              id="timeline-scrubber"
+              type="range"
+              min="1"
+              max="1"
+              value="1"
+              aria-label="Scrub recorded session events"
+            />
+            <div class="replay-controls">
+              <button id="replay-prev" type="button" aria-label="Previous event">Prev</button>
+              <button id="replay-play" type="button" aria-label="Play or pause replay">Play</button>
+              <button id="replay-next" type="button" aria-label="Next event">Next</button>
+              <select id="replay-speed" aria-label="Replay speed">
+                <option value="0.5">0.5×</option>
+                <option value="1" selected>1×</option>
+                <option value="2">2×</option>
+                <option value="4">4×</option>
+              </select>
+            </div>
+            <button id="replay-return-live" type="button" class="return-live">
+              Return to Live
+            </button>
+            <dl id="replay-inspector" class="replay-inspector">
+              <div><dt>Event</dt><dd id="inspector-event">—</dd></div>
+              <div><dt>Seq</dt><dd id="inspector-seq">—</dd></div>
+              <div><dt>Game</dt><dd id="inspector-game">—</dd></div>
+              <div><dt>Frame</dt><dd id="inspector-frame">—</dd></div>
+              <div><dt>Location</dt><dd id="inspector-location">—</dd></div>
+              <div><dt>Kind</dt><dd id="inspector-kind">—</dd></div>
+              <div><dt>Detail</dt><dd id="inspector-detail">—</dd></div>
+              <div><dt>Integrity</dt><dd id="inspector-integrity">—</dd></div>
+            </dl>
+          </section>
           <p id="play-note" class="muted">
             Loading the last committed game screen.
           </p>
