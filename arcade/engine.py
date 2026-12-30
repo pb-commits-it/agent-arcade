@@ -1,10 +1,18 @@
 """One emulator, one durable state. SQLite commits state/frame/action as a unit."""
 
 from __future__ import annotations
-import contextlib, fcntl, hashlib, io, json, sqlite3, threading, time, base64
+import contextlib, fcntl, hashlib, io, json, sqlite3, sys, threading, time, base64
 from pathlib import Path
 from importlib.metadata import version
 from pyboy import PyBoy
+from .checkpoints import (
+    CheckpointCorruptionError,
+    CheckpointSealMismatchError,
+    CheckpointStore,
+    PNG_MAGIC,
+    RecoveryReport,
+    VerificationReport,
+)
 from .inbox import Inbox
 from .journal import SessionJournal
 from .live import LiveFrame
@@ -65,10 +73,15 @@ class Engine:
               CREATE TABLE IF NOT EXISTS game_saves(game_id TEXT PRIMARY KEY,rom_hash TEXT NOT NULL,core TEXT NOT NULL,frames INTEGER NOT NULL,state BLOB NOT NULL,png BLOB NOT NULL);
               CREATE TABLE IF NOT EXISTS game_choices(request_id TEXT PRIMARY KEY,game_id TEXT NOT NULL,receipt TEXT NOT NULL);
               CREATE TABLE IF NOT EXISTS world_events(id INTEGER PRIMARY KEY AUTOINCREMENT,destination TEXT NOT NULL,at REAL NOT NULL);
+              CREATE TABLE IF NOT EXISTS current_integrity(id INTEGER PRIMARY KEY CHECK(id=1), seq INTEGER NOT NULL, frames INTEGER NOT NULL, game_id TEXT, rom_hash TEXT NOT NULL, core TEXT NOT NULL, state_sha256 TEXT NOT NULL, png_sha256 TEXT NOT NULL, updated REAL NOT NULL);
 
             """)
             self.inbox = Inbox(self.db, resident_name)
             self.journal = SessionJournal(self.db, resident_id=self.resident_id)
+            self.checkpoints = CheckpointStore(
+                state_dir / "checkpoints", resident_id=self.resident_id
+            )
+            self.checkpoint_degraded = False
             active = self.db.execute(
                 "SELECT value FROM meta WHERE key='active_game'"
             ).fetchone()
@@ -85,21 +98,153 @@ class Engine:
             )
             row = self.db.execute("SELECT * FROM current").fetchone()
             existed_before = row is not None
+            recovered_on_boot = False
             if row:
                 if row["rom_hash"] != self.rom_hash or row["core"] != self.core:
                     self.close()
                     raise Conflict(
                         "Save belongs to a different ROM or emulator version."
                     )
-                self.pyboy.load_state(io.BytesIO(row["state"]))
+                seal = self.db.execute(
+                    "SELECT * FROM current_integrity WHERE id=1"
+                ).fetchone()
+                state_bytes = bytes(row["state"])
+                png_bytes = bytes(row["png"])
+                state_sha = hashlib.sha256(state_bytes).hexdigest()
+                png_sha = hashlib.sha256(png_bytes).hexdigest()
+                png_ok = png_bytes.startswith(PNG_MAGIC)
+                if seal is None:
+                    # Case 1 — Legacy v0.1 DB: verify loadable, seal from current, rotate once if needed.
+                    loaded = False
+                    if png_ok:
+                        try:
+                            self.pyboy.load_state(io.BytesIO(state_bytes))
+                            loaded = True
+                        except Exception:
+                            loaded = False
+                    if loaded:
+                        now = time.time()
+                        with self.db:
+                            self._write_integrity(
+                                seq=row["seq"],
+                                frames=row["frames"],
+                                game_id=self.game_id,
+                                rom_hash=row["rom_hash"],
+                                state_bytes=state_bytes,
+                                png_bytes=png_bytes,
+                                updated=now,
+                            )
+                        if (
+                            self.checkpoints.newest_verified_state_sha256(
+                                rom_hash=self.rom_hash, core=self.core
+                            )
+                            != state_sha
+                        ):
+                            self._rotate_checkpoint_nonfatal(
+                                seq=row["seq"],
+                                frames=row["frames"],
+                                game_id=self.game_id,
+                                rom_hash=row["rom_hash"],
+                                core=row["core"],
+                                state_bytes=state_bytes,
+                                png_bytes=png_bytes,
+                            )
+                    else:
+                        self._recover_from_checkpoints(
+                            row, reason="legacy_current_unreadable"
+                        )
+                        recovered_on_boot = True
+                else:
+                    seal_matches = (
+                        int(row["seq"]) == int(seal["seq"])
+                        and int(row["frames"]) == int(seal["frames"])
+                        and state_sha == seal["state_sha256"]
+                        and png_sha == seal["png_sha256"]
+                        and row["rom_hash"] == seal["rom_hash"]
+                        and row["core"] == seal["core"]
+                    )
+                    if seal_matches:
+                        # Case 2 — Valid seal: boot normally; skip boot-time rotation if newest slot matches.
+                        loaded = False
+                        if png_ok:
+                            try:
+                                self.pyboy.load_state(io.BytesIO(state_bytes))
+                                loaded = True
+                            except Exception:
+                                loaded = False
+                        if loaded:
+                            if (
+                                self.checkpoints.newest_verified_state_sha256(
+                                    rom_hash=self.rom_hash, core=self.core
+                                )
+                                != state_sha
+                            ):
+                                self._rotate_checkpoint_nonfatal(
+                                    seq=row["seq"],
+                                    frames=row["frames"],
+                                    game_id=self.game_id,
+                                    rom_hash=row["rom_hash"],
+                                    core=row["core"],
+                                    state_bytes=state_bytes,
+                                    png_bytes=png_bytes,
+                                )
+                        else:
+                            self._recover_from_checkpoints(
+                                row, reason="sealed_current_load_failed"
+                            )
+                            recovered_on_boot = True
+                    else:
+                        is_ahead = (int(row["seq"]), int(row["frames"])) > (
+                            int(seal["seq"]),
+                            int(seal["frames"]),
+                        )
+                        loaded = False
+                        if is_ahead and png_ok:
+                            try:
+                                self.pyboy.load_state(io.BytesIO(state_bytes))
+                                loaded = True
+                            except Exception:
+                                loaded = False
+                        if is_ahead and loaded:
+                            # Case 3 — Ahead of stale seal (e.g. rollback to v0.1 then re-land v0.2): quarantine & fail closed.
+                            raise CheckpointSealMismatchError(
+                                f"current row (seq={row['seq']}, frames={row['frames']}) is ahead of "
+                                f"current_integrity seal (seq={seal['seq']}, frames={seal['frames']}); "
+                                f"verify PRAGMA quick_check and run `python -m arcade.checkpoints reseal --state-dir {state_dir}` "
+                                f"or `python -m arcade.checkpoints restore-latest --state-dir {state_dir}` while stopped."
+                            )
+                        # Case 4 — Genuine corruption: unchanged/regressed (seq, frames) hash mismatch or unloadable state.
+                        self._recover_from_checkpoints(
+                            row, reason="current_integrity_mismatch"
+                        )
+                        recovered_on_boot = True
             else:
                 self.pyboy.tick(120, True)
                 state, png = self.snapshot()
+                now = time.time()
                 with self.db:
                     self.db.execute(
                         "INSERT INTO current VALUES(1,0,120,?,?,?,?,?)",
-                        (self.rom_hash, self.core, state, png, time.time()),
+                        (self.rom_hash, self.core, state, png, now),
                     )
+                    self._write_integrity(
+                        seq=0,
+                        frames=120,
+                        game_id=self.game_id,
+                        rom_hash=self.rom_hash,
+                        state_bytes=state,
+                        png_bytes=png,
+                        updated=now,
+                    )
+                self._rotate_checkpoint_nonfatal(
+                    seq=0,
+                    frames=120,
+                    game_id=self.game_id,
+                    rom_hash=self.rom_hash,
+                    core=self.core,
+                    state_bytes=state,
+                    png_bytes=png,
+                )
             if self.journal.event_count() == 0:
                 cur_row = self.db.execute("SELECT seq,frames,png FROM current").fetchone()
                 loc_row = self.db.execute("SELECT location FROM world").fetchone()
@@ -127,7 +272,7 @@ class Engine:
                 current["png"],
                 seq=current["seq"],
                 game_frame=current["frames"],
-                phase="committed",
+                phase="recovered" if recovered_on_boot else "committed",
             )
         except BaseException:
             self.close()
@@ -137,6 +282,211 @@ class Engine:
                 target=self._clock_loop, name="emulator-clock", daemon=True
             )
             self.clock_thread.start()
+
+    def _write_integrity(
+        self,
+        *,
+        seq: int,
+        frames: int,
+        game_id: str | None,
+        rom_hash: str,
+        state_bytes: bytes,
+        png_bytes: bytes,
+        updated: float,
+    ) -> None:
+        state_sha = hashlib.sha256(state_bytes).hexdigest()
+        png_sha = hashlib.sha256(png_bytes).hexdigest()
+        self.db.execute(
+            "INSERT INTO current_integrity VALUES(1,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(id) DO UPDATE SET seq=excluded.seq,frames=excluded.frames,"
+            "game_id=excluded.game_id,rom_hash=excluded.rom_hash,core=excluded.core,"
+            "state_sha256=excluded.state_sha256,png_sha256=excluded.png_sha256,updated=excluded.updated",
+            (
+                int(seq),
+                int(frames),
+                game_id,
+                str(rom_hash),
+                self.core,
+                state_sha,
+                png_sha,
+                float(updated),
+            ),
+        )
+
+    def _rotate_checkpoint_nonfatal(
+        self,
+        *,
+        seq: int,
+        frames: int,
+        game_id: str | None,
+        rom_hash: str,
+        core: str,
+        state_bytes: bytes,
+        png_bytes: bytes,
+    ) -> None:
+        try:
+            self.checkpoints.rotate(
+                seq=seq,
+                frames=frames,
+                game_id=game_id,
+                rom_hash=rom_hash,
+                core=core,
+                state_bytes=state_bytes,
+                png_bytes=png_bytes,
+            )
+            self.checkpoint_degraded = False
+        except Exception as exc:
+            self.checkpoint_degraded = True
+            print(
+                json.dumps(
+                    {
+                        "event": "checkpoint_rotation_degraded",
+                        "resident_id": self.resident_id,
+                        "seq": int(seq),
+                        "error_type": type(exc).__name__,
+                        "error": str(exc)[:200],
+                    },
+                    sort_keys=True,
+                ),
+                file=sys.stderr,
+            )
+
+    def _recover_from_checkpoints(self, bad_row, *, reason: str) -> RecoveryReport:
+        q_state, q_meta = self.checkpoints.quarantine_current(bad_row, reason=reason)
+        for slot, source_name, state_bytes, png_bytes in self.checkpoints.iter_verified_slots(
+            rom_hash=self.rom_hash, core=self.core
+        ):
+            try:
+                self.pyboy.load_state(io.BytesIO(state_bytes))
+            except Exception:
+                continue
+            now = time.time()
+            loc_row = self.db.execute("SELECT location FROM world").fetchone()
+            loc = loc_row[0] if loc_row else "cabinet"
+            with self.db:
+                self.db.execute(
+                    "UPDATE current SET seq=?,frames=?,rom_hash=?,core=?,state=?,png=?,updated=? WHERE id=1",
+                    (
+                        slot.seq,
+                        slot.frames,
+                        slot.rom_hash,
+                        slot.core,
+                        state_bytes,
+                        png_bytes,
+                        now,
+                    ),
+                )
+                self._write_integrity(
+                    seq=slot.seq,
+                    frames=slot.frames,
+                    game_id=slot.game_id or self.game_id,
+                    rom_hash=slot.rom_hash,
+                    state_bytes=state_bytes,
+                    png_bytes=png_bytes,
+                    updated=now,
+                )
+                if self.journal.event_count() == 0:
+                    self.journal.append(
+                        kind="baseline",
+                        seq=slot.seq,
+                        game_id=slot.game_id or self.game_id,
+                        game_frame=slot.frames,
+                        payload={"location": loc, "reason": "recovery_baseline"},
+                        png=png_bytes,
+                        at=now,
+                        location=loc,
+                    )
+                self.journal.append(
+                    kind="checkpoint_recovered",
+                    seq=slot.seq,
+                    game_id=slot.game_id or self.game_id,
+                    game_frame=slot.frames,
+                    payload={
+                        "generation": slot.generation,
+                        "source": source_name,
+                        "reason": reason,
+                    },
+                    png=png_bytes,
+                    at=now,
+                    location=loc,
+                )
+            return RecoveryReport(
+                resident_id=self.resident_id,
+                generation=slot.generation,
+                seq=slot.seq,
+                frames=slot.frames,
+                game_id=slot.game_id or self.game_id,
+                manifest_source=source_name,
+                quarantine_state_path=str(q_state),
+                quarantine_meta_path=str(q_meta),
+                reason=reason,
+            )
+        raise CheckpointCorruptionError(
+            f"current save state failed integrity check ({reason}) and no verified checkpoint matched ROM/core."
+        )
+
+    def verify_checkpoints(self) -> VerificationReport:
+        with self.lock:
+            return self.checkpoints.verify()
+
+    def reseal_current(self) -> dict:
+        with self.lock:
+            row = self.db.execute("SELECT * FROM current WHERE id=1").fetchone()
+            if row is None:
+                raise CheckpointCorruptionError("current row missing")
+            state_bytes = bytes(row["state"])
+            png_bytes = bytes(row["png"])
+            if not png_bytes.startswith(PNG_MAGIC):
+                raise CheckpointCorruptionError("current.png fails PNG magic check")
+            now = time.time()
+            with self.db:
+                self._write_integrity(
+                    seq=row["seq"],
+                    frames=row["frames"],
+                    game_id=self.game_id,
+                    rom_hash=row["rom_hash"],
+                    state_bytes=state_bytes,
+                    png_bytes=png_bytes,
+                    updated=now,
+                )
+            state_sha = hashlib.sha256(state_bytes).hexdigest()
+            if (
+                self.checkpoints.newest_verified_state_sha256(
+                    rom_hash=self.rom_hash, core=self.core
+                )
+                != state_sha
+            ):
+                self._rotate_checkpoint_nonfatal(
+                    seq=row["seq"],
+                    frames=row["frames"],
+                    game_id=self.game_id,
+                    rom_hash=row["rom_hash"],
+                    core=row["core"],
+                    state_bytes=state_bytes,
+                    png_bytes=png_bytes,
+                )
+            return {
+                "ok": True,
+                "resident_id": self.resident_id,
+                "seq": int(row["seq"]),
+                "frames": int(row["frames"]),
+                "state_sha256": state_sha,
+            }
+
+    def restore_latest_checkpoint(self) -> RecoveryReport:
+        with self.lock:
+            row = self.db.execute("SELECT * FROM current WHERE id=1").fetchone()
+            if row is None:
+                raise CheckpointCorruptionError("current row missing")
+            report = self._recover_from_checkpoints(row, reason="explicit_restore_latest")
+            current = self.db.execute("SELECT seq,frames,png FROM current").fetchone()
+            self.live.publish(
+                current["png"],
+                seq=current["seq"],
+                game_frame=current["frames"],
+                phase="recovered",
+            )
+            return report
 
     def _clock_loop(self):
         # The same lock serializes game input, idle ticks, switching and checkpoints.
@@ -161,16 +511,27 @@ class Engine:
                 try:
                     self.pyboy.tick(4, True)
                     saved, png = self.snapshot()
+                    now = time.time()
+                    new_frames = before["frames"] + 4
                     with self.db:
                         self.db.execute(
-                            "UPDATE current SET frames=frames+4,state=?,png=?,updated=?",
-                            (saved, png, time.time()),
+                            "UPDATE current SET frames=?,state=?,png=?,updated=?",
+                            (new_frames, saved, png, now),
+                        )
+                        self._write_integrity(
+                            seq=before["seq"],
+                            frames=new_frames,
+                            game_id=self.game_id,
+                            rom_hash=self.rom_hash,
+                            state_bytes=saved,
+                            png_bytes=png,
+                            updated=now,
                         )
                     self.live.publish(
                         png,
                         seq=before["seq"],
                         phase="running",
-                        game_frame=before["frames"] + 4,
+                        game_frame=new_frames,
                     )
                 except BaseException:
                     self.pyboy.load_state(io.BytesIO(before["state"]))
@@ -463,10 +824,21 @@ class Engine:
                         "frames": captured,
                     }
                 )
+                new_frames = before["frames"] + frames + 1
+                now = time.time()
                 with self.db:
                     self.db.execute(
                         "UPDATE current SET seq=?,frames=?,state=?,png=?,updated=?",
-                        (seq, before["frames"] + frames + 1, saved, png, time.time()),
+                        (seq, new_frames, saved, png, now),
+                    )
+                    self._write_integrity(
+                        seq=seq,
+                        frames=new_frames,
+                        game_id=self.game_id,
+                        rom_hash=self.rom_hash,
+                        state_bytes=saved,
+                        png_bytes=png,
+                        updated=now,
                     )
                     self.db.execute(
                         "INSERT INTO clips VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET seq=excluded.seq,data=excluded.data",
@@ -481,14 +853,14 @@ class Engine:
                             seq,
                             json.dumps(buttons),
                             frames,
-                            time.time(),
+                            now,
                         ),
                     )
                     self.journal.append(
                         kind="action_commit",
                         seq=seq,
                         game_id=self.game_id,
-                        game_frame=before["frames"] + frames + 1,
+                        game_frame=new_frames,
                         payload={
                             "action_id": action_id,
                             "buttons": list(buttons),
@@ -496,20 +868,15 @@ class Engine:
                             "advanced_frames": frames + 1,
                         },
                         png=png,
+                        at=now,
                         location="cabinet",
                     )
                 self.live.publish(
                     png,
                     seq=seq,
                     phase="committed",
-                    game_frame=before["frames"] + frames + 1,
+                    game_frame=new_frames,
                 )
-                return {
-                    "seq": seq,
-                    "duplicate": False,
-                    "action_id": action_id,
-                    "advanced_frames": frames + 1,
-                }
             except BaseException:
                 self.db.rollback()
                 self.pyboy.load_state(io.BytesIO(before["state"]))
@@ -520,6 +887,22 @@ class Engine:
                     game_frame=before["frames"],
                 )
                 raise
+            # Non-fatal checkpoint rotation runs strictly outside rollback try/except while holding self.lock.
+            self._rotate_checkpoint_nonfatal(
+                seq=seq,
+                frames=new_frames,
+                game_id=self.game_id,
+                rom_hash=self.rom_hash,
+                core=self.core,
+                state_bytes=saved,
+                png_bytes=png,
+            )
+            return {
+                "seq": seq,
+                "duplicate": False,
+                "action_id": action_id,
+                "advanced_frames": frames + 1,
+            }
 
     def choose_game(self, owner, epoch, request_id, game_id):
         if game_id not in self.games:
@@ -574,6 +957,7 @@ class Engine:
                     "changed": True,
                     "resumed_save": bool(parked),
                 }
+                now = time.time()
                 with self.db:
                     self.db.execute(
                         "INSERT INTO game_saves VALUES(?,?,?,?,?,?) ON CONFLICT(game_id) DO UPDATE SET rom_hash=excluded.rom_hash,core=excluded.core,frames=excluded.frames,state=excluded.state,png=excluded.png",
@@ -588,7 +972,16 @@ class Engine:
                     )
                     self.db.execute(
                         "UPDATE current SET seq=?,frames=?,rom_hash=?,state=?,png=?,updated=?",
-                        (seq, frames, game["sha256"], saved, png, time.time()),
+                        (seq, frames, game["sha256"], saved, png, now),
+                    )
+                    self._write_integrity(
+                        seq=seq,
+                        frames=frames,
+                        game_id=game_id,
+                        rom_hash=game["sha256"],
+                        state_bytes=saved,
+                        png_bytes=png,
+                        updated=now,
                     )
                     self.db.execute(
                         "INSERT INTO meta VALUES('active_game',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -615,6 +1008,7 @@ class Engine:
                             ).hexdigest(),
                         },
                         png=png,
+                        at=now,
                         location="cabinet",
                     )
                 self.game_id, self.rom_hash = game_id, game["sha256"]
@@ -625,6 +1019,16 @@ class Engine:
                 replacement.stop(save=False)
                 raise
             old.stop(save=False)
+            # Non-fatal checkpoint rotation runs strictly outside rollback try/except while holding self.lock.
+            self._rotate_checkpoint_nonfatal(
+                seq=seq,
+                frames=frames,
+                game_id=self.game_id,
+                rom_hash=self.rom_hash,
+                core=self.core,
+                state_bytes=saved,
+                png_bytes=png,
+            )
             return receipt
 
     def say(self, speaker, text, kind):
