@@ -22,7 +22,7 @@ fi
 
 GITLEAKS="${GITLEAKS_BIN:-gitleaks}"
 
-echo "[1/6] Checking commit identity, attribution trailers, zero-.github/, and repository hygiene..."
+echo "[1/7] Checking commit identity, attribution trailers, zero-.github/, and repository hygiene..."
 "$PYTHON" - <<'PY'
 import re
 import subprocess
@@ -113,31 +113,52 @@ if errors:
 print("Identity, attribution, zero-.github/, and hygiene checks passed.")
 PY
 
-echo "[2/6] Verifying bundled ROM provenance, sidecar licenses, previews, and floorplan..."
+echo "[2/7] Verifying bundled ROM provenance, sidecar licenses, previews, and floorplan..."
 "$PYTHON" scripts/verify_assets.py
 
-echo "[3/6] Running offline gitleaks full-history secret scan..."
+echo "[3/7] Running offline gitleaks full-history secret scan..."
 if ! command -v "$GITLEAKS" >/dev/null 2>&1 && [[ ! -x "$GITLEAKS" ]]; then
   echo "ERROR: pre-installed gitleaks binary not found (set GITLEAKS_BIN or install gitleaks on PATH); failing closed." >&2
   exit 1
 fi
 "$GITLEAKS" git --redact --exit-code 1 --no-banner .
 
-echo "[4/6] Running ruff check..."
+echo "[4/7] Running ruff check..."
 if [[ -z "$RUFF" ]] || { ! command -v "$RUFF" >/dev/null 2>&1 && [[ ! -x "$RUFF" ]]; }; then
   echo "ERROR: pre-installed ruff binary not found (set RUFF_BIN or install ruff in venv); failing closed." >&2
   exit 1
 fi
 "$RUFF" check arcade scripts deploy tests
 
-echo "[5/6] Running offline Python unittest suite..."
+echo "[5/7] Running offline Python unittest suite..."
 TMP_STATE="$(mktemp -d)"
 trap 'rm -rf "$TMP_STATE"' EXIT
 PYTHONDONTWRITEBYTECODE=1 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ARCADE_STATE="$TMP_STATE" \
   "$PYTHON" -m unittest discover -s tests -v
 
-echo "[6/6] Running Node unit and offline mock-ACP E2E suite..."
-SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ARCADE_PYTHON="$PYTHON" \
-  node --test --test-concurrency=1 tests/*.test.mjs
+echo "[6/7] Running Node unit and offline mock-ACP E2E suite..."
+CHROME_FOUND=""
+if [[ -n "${ARCADE_CHROME_BIN:-}" ]] && [[ -x "${ARCADE_CHROME_BIN}" ]]; then
+  CHROME_FOUND="${ARCADE_CHROME_BIN}"
+else
+  for candidate in google-chrome google-chrome-stable chromium chromium-browser; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+      CHROME_FOUND="$(command -v "$candidate")"
+      break
+    fi
+  done
+fi
+if [[ -n "$CHROME_FOUND" ]]; then
+  SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ARCADE_PYTHON="$PYTHON" \
+    ARCADE_CHROME_BIN="$CHROME_FOUND" ARCADE_REQUIRE_BROWSER=1 \
+    node --test --test-concurrency=1 tests/*.test.mjs
+else
+  SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ARCADE_PYTHON="$PYTHON" \
+    node --test --test-concurrency=1 tests/*.test.mjs
+fi
+
+echo "[7/7] Running offline loopback soak benchmark smoke check..."
+PYTHONDONTWRITEBYTECODE=1 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
+  "$PYTHON" scripts/benchmark_soak.py --mode smoke --report-only
 
 echo "All offline verification checks passed."
