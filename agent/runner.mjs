@@ -23,15 +23,22 @@ const stateDir =
     : path.join(STATE, "players", residentId);
 const maxTurns = Number(process.env.ARCADE_MAX_TURNS || 3);
 const maxSeconds = Number(process.env.ARCADE_MAX_SECONDS || 300);
+const sessionTokenBudget = Number(
+  process.env.ARCADE_SESSION_TOKEN_BUDGET || 100000,
+);
 if (
   !Number.isInteger(maxTurns) ||
   maxTurns < 1 ||
   maxTurns > 100 ||
   !Number.isFinite(maxSeconds) ||
   maxSeconds < 10 ||
-  maxSeconds > 3600
+  maxSeconds > 3600 ||
+  !Number.isInteger(sessionTokenBudget) ||
+  sessionTokenBudget < 1
 )
-  throw new Error("Bounded run required: 1–100 turns, 10–3600 seconds.");
+  throw new Error(
+    "Bounded run required: 1–100 turns, 10–3600 seconds, positive session token budget.",
+  );
 const token = (
   await readFile(path.join(stateDir, "control-token"), "utf8")
 ).trim();
@@ -98,6 +105,8 @@ const observed = {
   thought_chunks: 0,
   usage_updates: [],
   text_chunks: 0,
+  peak_used: 0,
+  context_size: 0,
 };
 try {
   ({ epoch } = await post("/control/claim", { owner }));
@@ -146,8 +155,21 @@ try {
             { flag: "a", mode: 0o600 },
           );
       }
-      if (update.sessionUpdate === "usage_update")
+      if (update.sessionUpdate === "usage_update") {
         observed.usage_updates.push(update);
+        if (Number.isFinite(update.used) && update.used >= 0) {
+          observed.peak_used = Math.max(
+            observed.peak_used,
+            Math.round(update.used),
+          );
+        }
+        if (Number.isFinite(update.size) && update.size >= 0) {
+          observed.context_size = Math.max(
+            observed.context_size,
+            Math.round(update.size),
+          );
+        }
+      }
       // Nothing from raw ACP is sent to spectators. Only explicit room.say is public.
     },
   });
@@ -180,6 +202,19 @@ try {
     }),
   );
   while (!stopping && turns < maxTurns) {
+    if (turns > 0 && observed.peak_used >= sessionTokenBudget) {
+      console.log(
+        JSON.stringify({
+          event: "session_token_budget_reached",
+          resident: residentId,
+          turns,
+          tokens: observed.peak_used,
+          budget: sessionTokenBudget,
+          metric: "context_occupancy_units",
+        }),
+      );
+      break;
+    }
     await post("/control/turn", { owner, epoch, actions: 6 });
     await setStatus("playing");
     const prompt = `You are ${resident.name}. Choose your game from the available cabinets; ${game.title} is only your initial preference. Use choose_game to switch and preserve your own saves; move to lounge to free your cabinet. Read the manual, observe the screen, manager goals, visitor inbox and peer inbox. Use talk_to to share a useful tip or coordinate a cabinet handoff with another resident; use reply_to for peer replies and ack_peer after considering their message. Conversation is secondary to useful gameplay; do not chatter in loops. You have six game/movement actions. Move to cabinet to play, lounge to hang out or noticeboard to read. For this experiment prefer exactly two planned inputs per act_sequence call when the scene permits predicting two moves. Use act_sequence for a known short maneuver to avoid round trips between button changes, within your remaining turn action budget. It is open-loop; observe again if the scene is uncertain. Follow the specific game's controls; use short batches for tile puzzles and larger batches for sustained movement. Reply to pending visitor messages using reply, dismiss already-addressed messages, and say a short public discovery when useful. Respond naturally while prioritizing actual progress. Observe the reported game_clock: in continuous mode the game keeps moving while you think, so favor timely actions and revisit the screen. No fabricated achievements or host tools. Finish with a brief private checkpoint.`;
@@ -201,6 +236,16 @@ try {
         turn: turns,
         stopReason: result.stopReason,
         toolCalls: observed.tool_calls,
+      }),
+    );
+    console.log(
+      JSON.stringify({
+        event: "turn_usage",
+        resident: residentId,
+        turns,
+        tokens: observed.peak_used,
+        context_size: observed.context_size,
+        metric: "context_occupancy_units",
       }),
     );
     await persist(path.join(stateDir, "run-summary.json"), {

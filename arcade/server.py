@@ -101,10 +101,24 @@ class Launch(Strict):
     subject: Literal["moss", "june", "kit", "manager"] | None = None
 
 
+class SupervisorNext(Strict):
+    owner: str = Field(min_length=8, max_length=80)
+    request_id: str = Field(min_length=8, max_length=80)
+
+
+class SupervisorHeartbeat(Strict):
+    owner: str = Field(min_length=8, max_length=80)
+    lease_id: str = Field(min_length=8, max_length=80)
+    epoch: int = Field(ge=1)
+
+
 class LifecycleResult(Strict):
     owner: str = Field(min_length=8, max_length=80)
     subject: Literal["moss", "june", "kit", "manager"]
     outcome: Literal["ok", "provider_limit", "provider_error", "runtime_error"]
+    lease_id: str | None = Field(default=None, min_length=8, max_length=80)
+    tokens_used: int = Field(default=0, ge=0, le=10_000_000)
+    turns_used: int = Field(default=1, ge=0, le=100)
 
 
 class ManagerGoal(Strict):
@@ -195,8 +209,15 @@ def create_app(state_dir=None, rom=None, continuous=False):
                     games=engine_games,
                     game_id=resident.game_id,
                 )
+            def _fence_reaped(rec):
+                worker = app.state.engines.get(rec.subject)
+                if worker is not None:
+                    worker.pause()
+
             app.state.manager = Manager(
-                state_dir / "manager.sqlite", registry.residents
+                state_dir / "manager.sqlite",
+                registry.residents,
+                on_reap=_fence_reaped,
             )
             try:
                 app.state.conversations = Conversations(
@@ -326,6 +347,16 @@ def create_app(state_dir=None, rom=None, continuous=False):
     def supervisor_tick(data: Claim, request: Request):
         manager_auth(request)
         return app.state.manager.supervisor_tick(data.owner)
+
+    @app.post("/supervisor/next")
+    def supervisor_next(data: SupervisorNext, request: Request):
+        manager_auth(request)
+        return app.state.manager.next_eligible(**data.model_dump())
+
+    @app.post("/supervisor/heartbeat")
+    def supervisor_heartbeat(data: SupervisorHeartbeat, request: Request):
+        manager_auth(request)
+        return app.state.manager.heartbeat_lease(**data.model_dump())
 
     @app.post("/supervisor/reserve")
     def supervisor_reserve(data: Launch, request: Request):

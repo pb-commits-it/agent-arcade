@@ -138,6 +138,6 @@ PYTHONDONTWRITEBYTECODE=1 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ARCADE_STA
 
 echo "[6/6] Running Node unit and offline mock-ACP E2E suite..."
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ARCADE_PYTHON="$PYTHON" \
-  node --test tests/*.test.mjs
+  node --test --test-concurrency=1 tests/*.test.mjs
 
 echo "All offline verification checks passed."

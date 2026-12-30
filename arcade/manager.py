@@ -1,21 +1,75 @@
-"""Durable manager goals. No process execution or unverified achievement claims."""
+"""Durable manager goals, fair-queue scheduler, and crash-safe launch leases."""
+
+from __future__ import annotations
 
 import json
 import os
 import sqlite3
 import threading
 import time
+from typing import Callable
+
 from .engine_errors import Conflict
+from .scheduler import FairScheduler, LeaseRecord
 
 
 class Manager:
-    def __init__(self, path, residents, *, clock=time.time, resident_limit=None, manager_limit=None, quiet_seconds=None, active_seconds=None, review_seconds=None):
+    def __init__(
+        self,
+        path,
+        residents,
+        *,
+        clock=time.time,
+        resident_limit=None,
+        manager_limit=None,
+        quiet_seconds=None,
+        active_seconds=None,
+        review_seconds=None,
+        max_concurrent=None,
+        resident_daily_turns=None,
+        resident_daily_tokens=None,
+        session_token_budget=None,
+        lease_seconds=None,
+        on_reap: Callable[[LeaseRecord], None] | None = None,
+    ):
         self.clock = clock
-        self.limits = {"resident": int(resident_limit if resident_limit is not None else os.environ.get("ARCADE_DAILY_TURNS", 240)), "manager": int(manager_limit if manager_limit is not None else os.environ.get("ARCADE_DAILY_REVIEWS", 24))}
-        self.quiet_seconds = int(quiet_seconds if quiet_seconds is not None else os.environ.get("ARCADE_QUIET_SECONDS", 1800))
-        self.active_seconds = int(active_seconds if active_seconds is not None else os.environ.get("ARCADE_ACTIVE_SECONDS", 120))
-        self.review_seconds = int(review_seconds if review_seconds is not None else os.environ.get("ARCADE_REVIEW_SECONDS", 3600))
-        if min(*self.limits.values(), self.quiet_seconds, self.active_seconds, self.review_seconds) < 1:
+        self._on_reap = on_reap
+        self.limits = {
+            "resident": int(
+                resident_limit
+                if resident_limit is not None
+                else os.environ.get("ARCADE_DAILY_TURNS", 240)
+            ),
+            "manager": int(
+                manager_limit
+                if manager_limit is not None
+                else os.environ.get("ARCADE_DAILY_REVIEWS", 24)
+            ),
+        }
+        self.quiet_seconds = int(
+            quiet_seconds
+            if quiet_seconds is not None
+            else os.environ.get("ARCADE_QUIET_SECONDS", 1800)
+        )
+        self.active_seconds = int(
+            active_seconds
+            if active_seconds is not None
+            else os.environ.get("ARCADE_ACTIVE_SECONDS", 120)
+        )
+        self.review_seconds = int(
+            review_seconds
+            if review_seconds is not None
+            else os.environ.get("ARCADE_REVIEW_SECONDS", 3600)
+        )
+        if (
+            min(
+                *self.limits.values(),
+                self.quiet_seconds,
+                self.active_seconds,
+                self.review_seconds,
+            )
+            < 1
+        ):
             raise ValueError("Positive bounded scheduling configuration required")
         self.residents = frozenset(residents)
         self.lock = threading.Lock()
@@ -33,15 +87,40 @@ class Manager:
         """)
         with self.db:
             for index, resident in enumerate(sorted(residents)):
-                self.db.execute("INSERT OR IGNORE INTO lifecycle(subject,next_at) VALUES(?,?)", (resident, self.clock() + index * self.active_seconds))
+                self.db.execute(
+                    "INSERT OR IGNORE INTO lifecycle(subject,next_at) VALUES(?,?)",
+                    (resident, self.clock() + index * self.active_seconds),
+                )
                 self.db.execute(
                     "INSERT OR IGNORE INTO desired VALUES(?,'running',0)", (resident,)
                 )
-
             self.db.execute("INSERT OR IGNORE INTO lifecycle(subject) VALUES('manager')")
+        try:
+            self.scheduler = FairScheduler(
+                self.db,
+                self.residents,
+                max_concurrent=max_concurrent,
+                resident_daily_turns=resident_daily_turns,
+                resident_daily_tokens=resident_daily_tokens,
+                session_token_budget=session_token_budget,
+                lease_seconds=lease_seconds,
+            )
+        except BaseException:
+            self.db.close()
+            raise
+
+    def _notify_reaped(self, reaped: list[LeaseRecord]) -> None:
+        if self._on_reap is None:
+            return
+        for rec in reaped:
+            try:
+                self._on_reap(rec)
+            except Exception:
+                pass
 
     def observe(self):
         with self.lock:
+            now = self.clock()
             return {
                 "mission": "Help residents learn games, share useful discoveries and welcome visitors. Report only evidenced progress.",
                 "goals": [
@@ -64,9 +143,18 @@ class Manager:
                     "set_resident_mode",
                 ],
                 "worker_management_available": True,
-                "lifecycle": [dict(r) for r in self.db.execute("SELECT * FROM lifecycle ORDER BY subject")],
-                "work_budget": self._budget(self.clock()),
-                "cadence": {"quiet_seconds": self.quiet_seconds, "active_seconds": self.active_seconds, "review_seconds": self.review_seconds, "turns_per_launch": 1},
+                "lifecycle": [
+                    dict(r)
+                    for r in self.db.execute("SELECT * FROM lifecycle ORDER BY subject")
+                ],
+                "work_budget": self._budget(now),
+                "cadence": {
+                    "quiet_seconds": self.quiet_seconds,
+                    "active_seconds": self.active_seconds,
+                    "review_seconds": self.review_seconds,
+                    "turns_per_launch": 1,
+                },
+                "scheduler": self.scheduler.summary(now),
             }
 
     def set_goal(self, request_id, resident, expected_revision, goal, reason):
@@ -139,6 +227,8 @@ class Manager:
             }
 
     def supervisor_tick(self, owner):
+        ttl = min(45, self.scheduler.lease_seconds)
+        reaped: list[LeaseRecord] = []
         with self.lock, self.db:
             self.db.execute("BEGIN IMMEDIATE")
             current = self.db.execute("SELECT * FROM supervisor WHERE id=1").fetchone()
@@ -147,14 +237,21 @@ class Manager:
                 raise Conflict("Another world supervisor is active")
             self.db.execute(
                 "INSERT INTO supervisor VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET owner=excluded.owner,expires=excluded.expires",
-                (owner, now + 45),
+                (owner, now + ttl),
             )
-            return {"expires": now + 45}
+            reaped = self.scheduler.reap_expired_leases(now)
+        self._notify_reaped(reaped)
+        return {"expires": now + ttl}
 
     def _budget(self, now):
         result = {}
         for kind, limit in self.limits.items():
-            rows = list(self.db.execute("SELECT cost,at FROM launches WHERE kind=? AND at>? ORDER BY at", (kind, now - 86400)))
+            rows = list(
+                self.db.execute(
+                    "SELECT cost,at FROM launches WHERE kind=? AND at>? ORDER BY at",
+                    (kind, now - 86400),
+                )
+            )
             used = sum(r["cost"] for r in rows)
             expired = 0
             next_at = now
@@ -163,7 +260,13 @@ class Manager:
                     break
                 expired += row["cost"]
                 next_at = row["at"] + 86400
-            result[kind] = {"limit": limit, "reserved": used, "remaining": max(0, limit - used), "next_at": next_at, "unit": "reserved prompt turns; not model requests or subscription tokens"}
+            result[kind] = {
+                "limit": limit,
+                "reserved": used,
+                "remaining": max(0, limit - used),
+                "next_at": next_at,
+                "unit": "reserved prompt turns; not model requests or subscription tokens",
+            }
         return result
 
     def wake(self, subject):
@@ -176,23 +279,117 @@ class Manager:
         now = self.clock()
         with self.lock, self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            row = self.db.execute("SELECT * FROM lifecycle WHERE subject=?", (subject,)).fetchone()
+            row = self.db.execute(
+                "SELECT * FROM lifecycle WHERE subject=?", (subject,)
+            ).fetchone()
             next_at = row["next_at"]
             if row["status"] in ("scheduled", "running"):
                 next_at = min(next_at, max(now, row["last_start"] + self.active_seconds))
-            self.db.execute("UPDATE lifecycle SET wake_until=?,next_at=? WHERE subject=?", (now + 300, next_at, subject))
+            self.db.execute(
+                "UPDATE lifecycle SET wake_until=?,next_at=? WHERE subject=?",
+                (now + 300, next_at, subject),
+            )
 
-    def finish(self, owner, subject, outcome):
-        if subject not in self.residents | {"manager"} or outcome not in ("ok", "provider_limit", "provider_error", "runtime_error"):
-            raise ValueError("Invalid lifecycle outcome")
+    def reap_expired_leases(self) -> list[LeaseRecord]:
         with self.lock, self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            self._supervisor(owner, self.clock())
-            row = self.db.execute("SELECT * FROM lifecycle WHERE subject=?", (subject,)).fetchone()
-            count = 0 if outcome == "ok" else row["failures"] + 1
-            delay = 0 if outcome == "ok" else (3600 if outcome == "provider_limit" else min(1800, 30 * 2 ** min(count, 6)))
-            self.db.execute("UPDATE lifecycle SET status=?,failures=?,next_at=MAX(next_at,?) WHERE subject=?", ("scheduled" if outcome == "ok" else outcome, count, self.clock() + delay, subject))
-            return dict(self.db.execute("SELECT * FROM lifecycle WHERE subject=?", (subject,)).fetchone())
+            reaped = self.scheduler.reap_expired_leases(self.clock())
+        self._notify_reaped(reaped)
+        return reaped
+
+    def next_eligible(self, owner: str, request_id: str) -> dict:
+        if not owner or not request_id:
+            raise ValueError("owner and request_id are required")
+        with self.lock:
+            now = self.clock()
+            self._supervisor(owner, now)
+            budget = self._budget(now)["resident"]
+            plan = self.scheduler.next_eligible(
+                now, resident_budget_remaining=budget["remaining"]
+            )
+            return {"request_id": request_id, **plan}
+
+    def heartbeat_lease(self, owner: str, lease_id: str, epoch: int) -> dict:
+        reaped: list[LeaseRecord] = []
+        try:
+            with self.lock:
+                now = self.clock()
+                with self.db:
+                    self.db.execute("BEGIN IMMEDIATE")
+                    self._supervisor(owner, now)
+                    reaped = self.scheduler.reap_expired_leases(now)
+                with self.db:
+                    self.db.execute("BEGIN IMMEDIATE")
+                    return self.scheduler.heartbeat_lease(owner, lease_id, epoch, now)
+        finally:
+            self._notify_reaped(reaped)
+
+    def finish(
+        self,
+        owner,
+        subject,
+        outcome,
+        *,
+        lease_id: str | None = None,
+        tokens_used: int = 0,
+        turns_used: int = 1,
+    ):
+        if subject not in self.residents | {"manager"} or outcome not in (
+            "ok",
+            "provider_limit",
+            "provider_error",
+            "runtime_error",
+        ):
+            raise ValueError("Invalid lifecycle outcome")
+        reaped: list[LeaseRecord] = []
+        try:
+            with self.lock:
+                now = self.clock()
+                with self.db:
+                    self.db.execute("BEGIN IMMEDIATE")
+                    self._supervisor(owner, now)
+                    reaped = self.scheduler.reap_expired_leases(now)
+                with self.db:
+                    self.db.execute("BEGIN IMMEDIATE")
+                    already_finished, _ = self.scheduler.finish_lease(
+                        owner=owner,
+                        subject=subject,
+                        outcome=outcome,
+                        now=now,
+                        lease_id=lease_id,
+                        tokens_used=tokens_used,
+                        turns_used=turns_used,
+                    )
+                    if not already_finished:
+                        row = self.db.execute(
+                            "SELECT * FROM lifecycle WHERE subject=?", (subject,)
+                        ).fetchone()
+                        count = 0 if outcome == "ok" else row["failures"] + 1
+                        delay = (
+                            0
+                            if outcome == "ok"
+                            else (
+                                3600
+                                if outcome == "provider_limit"
+                                else min(1800, 30 * 2 ** min(count, 6))
+                            )
+                        )
+                        self.db.execute(
+                            "UPDATE lifecycle SET status=?,failures=?,next_at=MAX(next_at,?) WHERE subject=?",
+                            (
+                                "scheduled" if outcome == "ok" else outcome,
+                                count,
+                                now + delay,
+                                subject,
+                            ),
+                        )
+                    return dict(
+                        self.db.execute(
+                            "SELECT * FROM lifecycle WHERE subject=?", (subject,)
+                        ).fetchone()
+                    )
+        finally:
+            self._notify_reaped(reaped)
 
     def _supervisor(self, owner, now):
         lease = self.db.execute("SELECT * FROM supervisor WHERE id=1").fetchone()
@@ -200,34 +397,150 @@ class Manager:
             raise Conflict("Supervisor lease expired")
 
     def reserve_launch(self, owner, request_id, kind, subject=None):
-        subject = subject or ("manager" if kind == "manager" else sorted(self.residents)[0])
-        if kind not in self.limits or (kind == "manager" and subject != "manager") or (kind == "resident" and subject not in self.residents):
+        subject = subject or (
+            "manager" if kind == "manager" else sorted(self.residents)[0]
+        )
+        if (
+            kind not in self.limits
+            or (kind == "manager" and subject != "manager")
+            or (kind == "resident" and subject not in self.residents)
+        ):
             raise ValueError("Unknown launch kind or subject")
-        with self.lock, self.db:
-            self.db.execute("BEGIN IMMEDIATE")
-            now = self.clock()
-            self._supervisor(owner, now)
-            prior = self.db.execute("SELECT * FROM launches WHERE id=?", (request_id,)).fetchone()
-            if prior:
-                binding = self.db.execute("SELECT subject FROM launch_subjects WHERE id=?", (request_id,)).fetchone()
-                if prior["kind"] != kind or (binding and binding[0] != subject):
-                    raise Conflict("Launch ID reused")
-                return {"reserved": True, "duplicate": True, "cost": prior["cost"]}
-            row = self.db.execute("SELECT * FROM lifecycle WHERE subject=?", (subject,)).fetchone()
-            if kind == "resident" and self.db.execute("SELECT mode FROM desired WHERE resident=?", (subject,)).fetchone()[0] != "running":
-                return {"reserved": False, "reason": "operator_pause", "next_at": now + 60}
-            budget = self._budget(now)[kind]
-            if not budget["remaining"]:
-                return {"reserved": False, "reason": "work_allowance", "next_at": budget["next_at"]}
-            if row["next_at"] > now:
-                return {"reserved": False, "reason": row["status"], "next_at": row["next_at"]}
-            interval = self.review_seconds if kind == "manager" else (self.active_seconds if row["wake_until"] > now else self.quiet_seconds)
-            self.db.execute("INSERT INTO launches VALUES(?,?,?,?)", (request_id, kind, 1, now))
-            self.db.execute("INSERT INTO launch_subjects VALUES(?,?)", (request_id, subject))
-            self.db.execute("UPDATE lifecycle SET last_start=?,next_at=?,status='running' WHERE subject=?", (now, now + interval, subject))
-            self.db.execute("DELETE FROM launches WHERE at<?", (now - 7 * 86400,))
-            self.db.execute("DELETE FROM launch_subjects WHERE id NOT IN (SELECT id FROM launches)")
-            return {"reserved": True, "duplicate": False, "cost": 1, "remaining": budget["remaining"] - 1, "next_at": now + interval}
+        reaped: list[LeaseRecord] = []
+        try:
+            with self.lock, self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                now = self.clock()
+                # 1. Supervisor lease validation + duplicate request_id idempotency check
+                self._supervisor(owner, now)
+                prior = self.db.execute(
+                    "SELECT * FROM launches WHERE id=?", (request_id,)
+                ).fetchone()
+                if prior:
+                    binding = self.db.execute(
+                        "SELECT subject FROM launch_subjects WHERE id=?", (request_id,)
+                    ).fetchone()
+                    if prior["kind"] != kind or (binding and binding[0] != subject):
+                        raise Conflict("Launch ID reused")
+                    prior_lease = self.scheduler.lease_for_request(request_id)
+                    result = {
+                        "reserved": True,
+                        "duplicate": True,
+                        "cost": prior["cost"],
+                    }
+                    if prior_lease is not None:
+                        result["lease_id"] = prior_lease.lease_id
+                        result["epoch"] = prior_lease.epoch
+                        result["expires_at"] = prior_lease.expires_at
+                    return result
+
+                # 2. Reap expired leases before evaluating admission gates
+                reaped = self.scheduler.reap_expired_leases(now)
+
+                # 3. Operator pause gate
+                if (
+                    kind == "resident"
+                    and self.db.execute(
+                        "SELECT mode FROM desired WHERE resident=?", (subject,)
+                    ).fetchone()[0]
+                    != "running"
+                ):
+                    return {
+                        "reserved": False,
+                        "reason": "operator_pause",
+                        "next_at": now + 60,
+                        "retry_after": 60,
+                    }
+
+                # 4. Global rolling 24h work_allowance gate
+                budget = self._budget(now)[kind]
+                if not budget["remaining"]:
+                    return {
+                        "reserved": False,
+                        "reason": "work_allowance",
+                        "next_at": budget["next_at"],
+                        "retry_after": max(1, int(budget["next_at"] - now)),
+                    }
+
+                # 5. Per-resident rolling 24h turn & optional token budget gate
+                if kind == "resident":
+                    budget_denial = self.scheduler.check_resident_budgets(subject, now)
+                    if budget_denial is not None:
+                        return budget_denial
+
+                # 6. Subject cooldown / active unexpired lease gate
+                active_subject = self.scheduler.active_lease_for_subject(subject, now)
+                if active_subject is not None:
+                    return {
+                        "reserved": False,
+                        "reason": "running",
+                        "next_at": active_subject.expires_at,
+                        "retry_after": max(
+                            1, min(30, int(max(1.0, active_subject.expires_at - now)))
+                        ),
+                    }
+                row = self.db.execute(
+                    "SELECT * FROM lifecycle WHERE subject=?", (subject,)
+                ).fetchone()
+                if row["next_at"] > now:
+                    return {
+                        "reserved": False,
+                        "reason": row["status"],
+                        "next_at": row["next_at"],
+                        "retry_after": max(1, int(row["next_at"] - now)),
+                    }
+
+                # 7. Concurrency backpressure gate (residents)
+                if kind == "resident":
+                    bp = self.scheduler.check_concurrency(now)
+                    if bp is not None:
+                        return bp
+
+                # Grant reservation + launch lease + fair_queue update atomically
+                interval = (
+                    self.review_seconds
+                    if kind == "manager"
+                    else (
+                        self.active_seconds
+                        if row["wake_until"] > now
+                        else self.quiet_seconds
+                    )
+                )
+                self.db.execute(
+                    "INSERT INTO launches VALUES(?,?,?,?)", (request_id, kind, 1, now)
+                )
+                self.db.execute(
+                    "INSERT INTO launch_subjects VALUES(?,?)", (request_id, subject)
+                )
+                self.db.execute(
+                    "UPDATE lifecycle SET last_start=?,next_at=?,status='running' WHERE subject=?",
+                    (now, now + interval, subject),
+                )
+                self.db.execute(
+                    "DELETE FROM launches WHERE at<?", (now - 7 * 86400,)
+                )
+                self.db.execute(
+                    "DELETE FROM launch_subjects WHERE id NOT IN (SELECT id FROM launches)"
+                )
+                lease = self.scheduler.grant_lease(
+                    owner=owner,
+                    request_id=request_id,
+                    kind=kind,
+                    subject=subject,
+                    now=now,
+                )
+                return {
+                    "reserved": True,
+                    "duplicate": False,
+                    "cost": 1,
+                    "remaining": budget["remaining"] - 1,
+                    "next_at": now + interval,
+                    "lease_id": lease.lease_id,
+                    "epoch": lease.epoch,
+                    "expires_at": lease.expires_at,
+                }
+        finally:
+            self._notify_reaped(reaped)
 
     def close(self):
         self.db.close()

@@ -205,8 +205,17 @@ new AgentSideConnection((conn) => ({
   async prompt({ sessionId }) {
     try {
       const state = sessions.get(sessionId);
+      const delayMs = Number(process.env.ARCADE_MOCK_DELAY_MS || 0);
+      if (Number.isFinite(delayMs) && delayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
       if (state.mcps.has("arcade")) await runResidentTurn(conn, sessionId, state.mcps.get("arcade"));
       else if (state.mcps.has("manager")) await runManagerTurn(conn, sessionId, state.mcps.get("manager"));
+      const used = Math.max(0, Math.round(Number(process.env.ARCADE_MOCK_USAGE_USED || 128)));
+      await conn.sessionUpdate({
+        sessionId,
+        update: { sessionUpdate: "usage_update", size: 256, used },
+      });
       await conn.sessionUpdate({
         sessionId,
         update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Checkpoint complete.\n" } },

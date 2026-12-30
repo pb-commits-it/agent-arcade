@@ -41,6 +41,14 @@ Catalog updates are pinned by ROM SHA-256 with licence texts and attribution not
 
 The engine owns durable launch eligibility (`ARCADE_QUIET_SECONDS=1800`, `ARCADE_ACTIVE_SECONDS=120`, `ARCADE_REVIEW_SECONDS=3600`, `ARCADE_DAILY_TURNS=240`, `ARCADE_DAILY_REVIEWS=24`). Public WebSocket stream connections refresh presence via `/ingress/presence` every 15 seconds, granting five minutes of active scheduling without granting control or bypassing rolling turn caps. All spectators share the same three resident cores.
 
+Fair-queue multi-agent dispatch, crash-safe launch leases, and per-resident rolling budgets are configured through:
+
+- `ARCADE_MAX_CONCURRENT_AGENTS` (default `3`, minimum `1`): maximum concurrent resident turns admitted by the server-side fair queue before returning `backpressure` with a server-relative `retry_after`.
+- `ARCADE_RESIDENT_DAILY_TURNS` (default `120`, minimum `1`): rolling 24-hour per-resident turn cap persisted in `manager.sqlite` (`session_leases`).
+- `ARCADE_SESSION_TOKEN_BUDGET` (default `100000`, minimum `1`): per-session peak context-occupancy limit enforced before starting subsequent turns in multi-turn worker invocations (`ARCADE_MAX_TURNS > 1`).
+- `ARCADE_RESIDENT_DAILY_TOKENS` (default `0` = unlimited, minimum `0`): optional rolling 24-hour per-resident cap over reported session context-usage units (`session_usage`; reported context-occupancy gauges, not provider billing tokens), enforced when set `> 0`.
+- `ARCADE_LAUNCH_LEASE_SECONDS` (default `180`, valid range `2..3600`, recommended `>= 120` in production): supervisor launch lease TTL renewed via `POST /supervisor/heartbeat`; expired leases are reclaimed automatically with bounded backoff and engine control fencing.
+
 ## Worker adapter and credentials
 
 - **Offline mock mode (`$0`):** Set `ARCADE_MOCK_AUTH=1` and `ARCADE_ACP_ENTRY="$PWD/tests/mock-acp-agent.mjs"`. No provider credentials are accessed or linked into worker task homes, and the mock adapter defaults to `ARCADE_MODEL` or `mock-arcade-model`.
