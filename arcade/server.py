@@ -4,7 +4,7 @@ from __future__ import annotations
 import contextlib, hashlib, json, os, secrets, uuid, asyncio, threading
 from pathlib import Path
 from typing import Literal
-from fastapi import FastAPI, Request, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Query, Request, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
@@ -14,6 +14,12 @@ from .inbox import AdmissionLimited
 from .manager import Manager
 from .conversations import Conversations
 from .library import installed
+from .replays import (
+    ReplayCorruptionError,
+    ReplayService,
+    VALID_SPEEDS,
+    parse_ws_command,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -214,6 +220,14 @@ def create_app(state_dir=None, rom=None, continuous=False):
                 if worker is not None:
                     worker.pause()
 
+            app.state.replays = {
+                ident: ReplayService(
+                    roots[ident] / "world.sqlite",
+                    resident_id=ident,
+                    games=games,
+                )
+                for ident in registry.residents
+            }
             app.state.manager = Manager(
                 state_dir / "manager.sqlite",
                 registry.residents,
@@ -295,7 +309,20 @@ def create_app(state_dir=None, rom=None, continuous=False):
             json.dumps({"detail": str(exc)}), 400, media_type="application/json"
         )
 
+    @app.exception_handler(LookupError)
+    async def not_found(request, exc):
+        return Response(
+            json.dumps({"detail": str(exc)}), 404, media_type="application/json"
+        )
+
+    @app.exception_handler(ReplayCorruptionError)
+    async def replay_corrupt(request, exc):
+        return Response(
+            json.dumps({"detail": str(exc)}), 500, media_type="application/json"
+        )
+
     viewers = set()
+    replay_viewers = set()
 
     def cabinet_owner(game_id):
         for ident, worker in app.state.engines.items():
@@ -421,6 +448,183 @@ def create_app(state_dir=None, rom=None, continuous=False):
             pass
         finally:
             viewers.discard(websocket)
+            with contextlib.suppress(Exception):
+                await websocket.close()
+
+    @app.get("/api/replays")
+    def replays_list(
+        request: Request,
+        cursor: str | None = None,
+        limit: int = Query(25, ge=1, le=100),
+        kind: str | None = None,
+        order: Literal["asc", "desc"] = "asc",
+    ):
+        ident = resident_id(request)
+        return app.state.replays[ident].list_events(
+            cursor=cursor, limit=limit, kind=kind, order=order
+        )
+
+    @app.get("/api/replays/timeline")
+    def replays_timeline(
+        request: Request,
+        from_event: int | None = Query(None, ge=1),
+        to_event: int | None = Query(None, ge=1),
+        buckets: int = Query(100, ge=1, le=200),
+    ):
+        ident = resident_id(request)
+        return app.state.replays[ident].get_timeline(
+            from_event=from_event, to_event=to_event, buckets=buckets
+        )
+
+    @app.get("/api/replays/snapshot")
+    def replays_snapshot(
+        request: Request,
+        event_id: int | None = Query(None, ge=1),
+        seq: int | None = Query(None, ge=0),
+    ):
+        ident = resident_id(request)
+        return app.state.replays[ident].get_snapshot(event_id=event_id, seq=seq)
+
+    @app.get("/api/replays/frame")
+    def replays_frame(
+        request: Request,
+        event_id: int = Query(..., ge=1),
+    ):
+        ident = resident_id(request)
+        png, ev_id, ev_seq, entry_hash = app.state.replays[ident].get_frame(event_id)
+        return Response(
+            png,
+            media_type="image/png",
+            headers={
+                "X-Replay-Mode": "true",
+                "X-Replay-Event-Id": str(ev_id),
+                "X-Replay-Seq": str(ev_seq),
+                "X-Replay-Hash": entry_hash,
+                "Cache-Control": "no-store",
+            },
+        )
+
+    @app.websocket("/api/replays/stream/{resident_id}")
+    async def replay_stream(websocket: WebSocket, resident_id: str):
+        expected = (
+            "https://" if websocket.url.scheme == "wss" else "http://"
+        ) + websocket.headers.get("host", "")
+        if (
+            resident_id not in registry.residents
+            or websocket.headers.get("origin") != expected
+        ):
+            await websocket.close(code=1008)
+            return
+        try:
+            from_event = int(websocket.query_params.get("from_event", "1"))
+            speed_str = websocket.query_params.get("speed", "1")
+            max_events = int(websocket.query_params.get("max_events", "100"))
+        except ValueError:
+            await websocket.close(code=1008)
+            return
+        if (
+            from_event < 1
+            or speed_str not in VALID_SPEEDS
+            or not 1 <= max_events <= 200
+        ):
+            await websocket.close(code=1008)
+            return
+        if len(replay_viewers) >= 16:
+            await websocket.close(code=1013)
+            return
+
+        idle_limit = max(
+            0.5, float(os.environ.get("ARCADE_REPLAY_IDLE_SECONDS", "60"))
+        )
+        max_lifetime = max(
+            1.0, float(os.environ.get("ARCADE_REPLAY_MAX_LIFETIME_SECONDS", "300"))
+        )
+        replay_viewers.add(websocket)
+        try:
+            await websocket.accept()
+            loop = asyncio.get_running_loop()
+            started_at = loop.time()
+            last_activity = started_at
+            service = app.state.replays[resident_id]
+            cursor_ev = from_event
+            speed = float(speed_str)
+            playing = True
+            emitted = 0
+            send_now = True
+
+            while True:
+                now = loop.time()
+                if now - started_at >= max_lifetime:
+                    await websocket.close(code=1000)
+                    break
+                if now - last_activity >= idle_limit:
+                    await websocket.close(code=1000)
+                    break
+
+                if send_now:
+                    item = service.get_stream_packet(cursor_ev)
+                    send_now = False
+                    if item is not None:
+                        packet, actual_ev, total_ev = item
+                        cursor_ev = actual_ev
+                        await asyncio.wait_for(websocket.send_bytes(packet), timeout=2)
+                        emitted += 1
+                        last_activity = loop.time()
+                        if playing:
+                            if emitted >= max_events or cursor_ev >= total_ev:
+                                playing = False
+                    else:
+                        playing = False
+
+                remaining_life = max(0.05, max_lifetime - (loop.time() - started_at))
+                remaining_idle = max(0.05, idle_limit - (loop.time() - last_activity))
+                wait_for_cmd = min(remaining_life, remaining_idle)
+                if playing:
+                    wait_for_cmd = min(wait_for_cmd, max(0.02, 0.35 / speed))
+
+                try:
+                    message = await asyncio.wait_for(
+                        websocket.receive(), timeout=wait_for_cmd
+                    )
+                except asyncio.TimeoutError:
+                    if playing:
+                        cursor_ev += 1
+                        send_now = True
+                    continue
+
+                if message["type"] == "websocket.disconnect":
+                    break
+                raw_text = message.get("text")
+                if raw_text is None:
+                    await websocket.close(code=1008)
+                    break
+                try:
+                    cmd = parse_ws_command(raw_text)
+                except ValueError:
+                    await websocket.close(code=1008)
+                    break
+
+                last_activity = loop.time()
+                op = cmd["op"]
+                if op == "pause":
+                    playing = False
+                elif op == "play":
+                    if "speed" in cmd:
+                        speed = float(cmd["speed"])
+                    playing = True
+                    emitted = 0
+                    send_now = True
+                elif op == "seek":
+                    cursor_ev = cmd["event_id"]
+                    send_now = True
+                elif op == "step":
+                    playing = False
+                    cursor_ev = max(1, cursor_ev + cmd["delta"])
+                    send_now = True
+        except (WebSocketDisconnect, asyncio.TimeoutError, RuntimeError):
+            pass
+        finally:
+            replay_viewers.discard(websocket)
             with contextlib.suppress(Exception):
                 await websocket.close()
 

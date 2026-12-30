@@ -60,22 +60,82 @@ class PublicBoundaryTests(unittest.TestCase):
         self.assertEqual(len(limit.entries),3)
         self.assertFalse(limit.accept('19',1))
 
-    def test_default_origin_is_loopback_and_rejects_drbee(self):
-        legacy_host = 'dr' + 'bee.me'
-        legacy_origin = 'https://' + legacy_host
+    def test_default_origin_is_loopback_and_rejects_untrusted_origin(self):
+        untrusted_host = 'untrusted.example'
+        untrusted_origin = 'https://' + untrusted_host
         body = {'request_id': 'request-loopback-1', 'text': 'hello'}
         self.assertEqual(
             self.client.post('/arcade/api/messages', json=body, headers={'Origin': DEFAULT_ORIGIN}).status_code,
             200,
         )
         self.assertEqual(
-            self.client.post('/arcade/api/messages', json=body, headers={'Origin': legacy_origin}).status_code,
+            self.client.post('/arcade/api/messages', json=body, headers={'Origin': untrusted_origin}).status_code,
             403,
         )
         self.assertEqual(
-            self.client.get('/arcade/healthz', headers={'Host': legacy_host}).status_code,
+            self.client.get('/arcade/healthz', headers={'Host': untrusted_host}).status_code,
             400,
         )
+
+    def test_replay_routes_read_only_methods_and_rate_limit_isolation(self):
+        # PUT/DELETE/PATCH -> 405
+        for method in ('PUT', 'DELETE', 'PATCH'):
+            self.assertEqual(
+                self.client.request(method, '/arcade/api/replays').status_code, 405
+            )
+        # POST without matching origin -> 403
+        self.assertEqual(
+            self.client.post('/arcade/api/replays', json={}).status_code, 403
+        )
+        # POST with matching origin against GET-only replay route -> 405
+        self.assertEqual(
+            self.client.post(
+                '/arcade/api/replays', json={}, headers={'Origin': DEFAULT_ORIGIN}
+            ).status_code,
+            405,
+        )
+        # Burst 10 succeeds, 11th returns 429 while /arcade/api/state remains 200 OK
+        codes = [
+            self.client.get('/arcade/api/replays?resident=moss').status_code
+            for _ in range(12)
+        ]
+        self.assertIn(200, codes)
+        self.assertIn(429, codes)
+        self.assertEqual(self.client.get('/arcade/api/state?resident=moss').status_code, 200)
+        self.assertEqual(self.client.get('/arcade/healthz').status_code, 200)
+
+    def test_replay_frame_lru_only_caches_frames_not_snapshots(self):
+        counter = {'snap': 0, 'frame': 0}
+
+        def handle(request):
+            if request.url.path == '/api/replays/snapshot':
+                counter['snap'] += 1
+                return httpx.Response(200, json={'mode': 'replay', 'call': counter['snap']})
+            if request.url.path == '/api/replays/frame':
+                counter['frame'] += 1
+                return httpx.Response(
+                    200,
+                    content=b'\x89PNG\r\n\x1a\nFRAME',
+                    headers={'content-type': 'image/png', 'x-replay-mode': 'true'},
+                )
+            return httpx.Response(200, json={'ok': True})
+
+        app = create_public_app(
+            transport=httpx.MockTransport(handle),
+            token='test-ingress',
+            start_streams=False,
+        )
+        with TestClient(app) as c:
+            s1 = c.get('/arcade/api/replays/snapshot?resident=moss&event_id=1').json()
+            s2 = c.get('/arcade/api/replays/snapshot?resident=moss&event_id=1').json()
+            self.assertEqual(s1['call'], 1)
+            self.assertEqual(s2['call'], 2)  # NEVER cached!
+
+            f1 = c.get('/arcade/api/replays/frame?resident=moss&event_id=1')
+            f2 = c.get('/arcade/api/replays/frame?resident=moss&event_id=1')
+            self.assertEqual(f1.status_code, 200)
+            self.assertEqual(f2.status_code, 200)
+            self.assertEqual(counter['frame'], 1)  # Frame PNG cached in LRU!
 
     def test_custom_origin_and_trusted_hosts_env(self):
         def handle(request):
