@@ -191,6 +191,7 @@ def create_app(state_dir=None, rom=None, continuous=False):
                     realtime=True,
                     continuous=continuous,
                     resident_name=resident.name,
+                    resident_id=ident,
                     games=engine_games,
                     game_id=resident.game_id,
                 )

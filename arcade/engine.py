@@ -6,6 +6,7 @@ from pathlib import Path
 from importlib.metadata import version
 from pyboy import PyBoy
 from .inbox import Inbox
+from .journal import SessionJournal
 from .live import LiveFrame
 from .engine_errors import Conflict
 
@@ -19,11 +20,14 @@ class Engine:
         rom: Path,
         realtime=False,
         resident_name="Moss",
+        resident_id: str | None = None,
         games=None,
         game_id=None,
         continuous=False,
     ):
         self.continuous = continuous
+        self.resident_name = resident_name
+        self.resident_id = (resident_id or resident_name).strip().lower()
         self.clock_stop = threading.Event()
         self.clock_thread = None
         self.games = games or {}
@@ -64,6 +68,7 @@ class Engine:
 
             """)
             self.inbox = Inbox(self.db, resident_name)
+            self.journal = SessionJournal(self.db, resident_id=self.resident_id)
             active = self.db.execute(
                 "SELECT value FROM meta WHERE key='active_game'"
             ).fetchone()
@@ -79,6 +84,7 @@ class Engine:
                 io.BytesIO(rom.read_bytes()), window="null", sound_emulated=False
             )
             row = self.db.execute("SELECT * FROM current").fetchone()
+            existed_before = row is not None
             if row:
                 if row["rom_hash"] != self.rom_hash or row["core"] != self.core:
                     self.close()
@@ -93,6 +99,23 @@ class Engine:
                     self.db.execute(
                         "INSERT INTO current VALUES(1,0,120,?,?,?,?,?)",
                         (self.rom_hash, self.core, state, png, time.time()),
+                    )
+            if self.journal.event_count() == 0:
+                cur_row = self.db.execute("SELECT seq,frames,png FROM current").fetchone()
+                loc_row = self.db.execute("SELECT location FROM world").fetchone()
+                loc = loc_row[0] if loc_row else "cabinet"
+                with self.db:
+                    self.journal.append(
+                        kind="baseline",
+                        seq=cur_row["seq"],
+                        game_id=self.game_id,
+                        game_frame=cur_row["frames"],
+                        payload={
+                            "location": loc,
+                            "reason": "v0.1_upgrade" if existed_before else "fresh_boot",
+                        },
+                        png=cur_row["png"],
+                        location=loc,
                     )
             # A new server invalidates any old process's control lease. State is preserved.
             with self.db:
@@ -274,6 +297,15 @@ class Engine:
             self.db.execute(
                 "DELETE FROM world_events WHERE id <= (SELECT MAX(id)-500 FROM world_events)"
             )
+            cur = self.db.execute("SELECT seq,frames FROM current").fetchone()
+            self.journal.append(
+                kind="room_move",
+                seq=cur["seq"],
+                game_id=self.game_id,
+                game_frame=cur["frames"],
+                payload={"from_location": current, "to_location": destination},
+                location=destination,
+            )
             return {"location": destination, "changed": True}
 
     def begin_turn(self, owner, epoch, actions):
@@ -282,6 +314,16 @@ class Engine:
         with self.lock, self.db:
             self.check(owner, epoch)
             self.db.execute("UPDATE budget SET remaining=?", (actions,))
+            cur = self.db.execute("SELECT seq,frames FROM current").fetchone()
+            loc = self.db.execute("SELECT location FROM world").fetchone()[0]
+            self.journal.append(
+                kind="turn_begin",
+                seq=cur["seq"],
+                game_id=self.game_id,
+                game_frame=cur["frames"],
+                payload={"actions": actions, "epoch": epoch},
+                location=loc,
+            )
 
     def act_sequence(self, owner, epoch, plan_id, expected_seq, steps):
         if not 1 <= len(steps) <= 6 or sum(s["frames"] for s in steps) > 360:
@@ -442,6 +484,20 @@ class Engine:
                             time.time(),
                         ),
                     )
+                    self.journal.append(
+                        kind="action_commit",
+                        seq=seq,
+                        game_id=self.game_id,
+                        game_frame=before["frames"] + frames + 1,
+                        payload={
+                            "action_id": action_id,
+                            "buttons": list(buttons),
+                            "frames": frames,
+                            "advanced_frames": frames + 1,
+                        },
+                        png=png,
+                        location="cabinet",
+                    )
                 self.live.publish(
                     png,
                     seq=seq,
@@ -545,6 +601,22 @@ class Engine:
                         "INSERT INTO game_choices VALUES(?,?,?)",
                         (request_id, game_id, json.dumps(receipt)),
                     )
+                    self.journal.append(
+                        kind="game_switch",
+                        seq=seq,
+                        game_id=game_id,
+                        game_frame=frames,
+                        payload={
+                            "from_game_id": old_id,
+                            "to_game_id": game_id,
+                            "resumed_save": bool(parked),
+                            "request_id_sha256": hashlib.sha256(
+                                str(request_id).encode("utf-8")
+                            ).hexdigest(),
+                        },
+                        png=png,
+                        location="cabinet",
+                    )
                 self.game_id, self.rom_hash = game_id, game["sha256"]
                 self.live.game_id = game_id
                 self.live.publish(png, seq=seq, phase="committed", game_frame=frames)
@@ -557,12 +629,28 @@ class Engine:
 
     def say(self, speaker, text, kind):
         with self.lock, self.db:
+            now = time.time()
             cur = self.db.execute(
                 "INSERT INTO messages(speaker,text,at,kind) VALUES(?,?,?,?)",
-                (speaker, text, time.time(), kind),
+                (speaker, text, now, kind),
             )
             # Bound local transcript, including agent speech.
             self.inbox.prune()
+            state_row = self.db.execute("SELECT seq,frames FROM current").fetchone()
+            loc = self.db.execute("SELECT location FROM world").fetchone()[0]
+            self.journal.append_message(
+                kind="agent_speech",
+                seq=state_row["seq"],
+                game_id=self.game_id,
+                game_frame=state_row["frames"],
+                message_id=cur.lastrowid,
+                reply_id=None,
+                speaker=speaker,
+                text=text,
+                request_id=None,
+                at=now,
+                location=loc,
+            )
             return {"id": cur.lastrowid, "status": "recorded"}
 
     def clip(self):
@@ -572,7 +660,23 @@ class Engine:
 
     def receive_message(self, request_id, text, client):
         with self.lock, self.db:
-            return self.inbox.receive(request_id, text, client)
+            receipt = self.inbox.receive(request_id, text, client)
+            if not receipt.get("duplicate"):
+                state_row = self.db.execute("SELECT seq,frames FROM current").fetchone()
+                loc = self.db.execute("SELECT location FROM world").fetchone()[0]
+                self.journal.append_message(
+                    kind="visitor_message",
+                    seq=state_row["seq"],
+                    game_id=self.game_id,
+                    game_frame=state_row["frames"],
+                    message_id=receipt["id"],
+                    reply_id=None,
+                    speaker="Visitor",
+                    text=text,
+                    request_id=request_id,
+                    location=loc,
+                )
+            return receipt
 
     def pending_messages(self, owner, epoch):
         with self.lock:
@@ -587,7 +691,34 @@ class Engine:
     def resolve_message(self, owner, epoch, message_id, text=None):
         with self.lock, self.db:
             self.check(owner, epoch)
-            return self.inbox.resolve(message_id, text)
+            receipt = self.inbox.resolve(message_id, text)
+            if not receipt.get("duplicate"):
+                state_row = self.db.execute("SELECT seq,frames FROM current").fetchone()
+                loc = self.db.execute("SELECT location FROM world").fetchone()[0]
+                if text is not None:
+                    self.journal.append_message(
+                        kind="agent_reply",
+                        seq=state_row["seq"],
+                        game_id=self.game_id,
+                        game_frame=state_row["frames"],
+                        message_id=message_id,
+                        reply_id=receipt["reply_id"],
+                        speaker=self.resident_name,
+                        text=text,
+                        request_id=None,
+                        location=loc,
+                    )
+                else:
+                    self.journal.append(
+                        kind="agent_dismiss",
+                        seq=state_row["seq"],
+                        game_id=self.game_id,
+                        game_frame=state_row["frames"],
+                        payload={"message_id": int(message_id), "reply_id": None},
+                        location=loc,
+                    )
+                    self.journal.prune_text()
+            return receipt
 
     def set_status(self, data):
         with self.lock, self.db:
